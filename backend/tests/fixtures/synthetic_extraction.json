@@ -1,0 +1,8 @@
+{
+  "description": "Synthetic parser regression data; no collected articles or usage history.",
+  "bad_extractions": [
+    {
+      "source_body": "合成面试材料：仅用于解析回归测试。\n一、准备建议\n1. 堆砌技能，没有深度：不要罗列所有语言。\n2. 编程习惯：练习时先明确约束。\n3. 别在项目中只背术语：结合自己的理解。\n4. 别当背书机器：理解技术原理。\n5. 保持信心：按自己的节奏复习。\n二、面试问题\n为什么选择我们公司/这个岗位？\n答案：结合岗位要求说明兴趣。\n\n你最大的优点和缺点是什么？\n答案：结合真实经历说明。"
+    }
+  ]
+}

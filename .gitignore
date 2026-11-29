@@ -1,0 +1,47 @@
+# Local configuration and credentials
+.env*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+credentials*.json
+model-settings.json
+deployment.json
+
+# Runtime data, downloaded sources and browser sessions
+local-data/
+browser_data/
+cookies/
+logs/
+backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.zip
+
+# Environments, caches and build outputs
+.worktrees/
+.venv*/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.playwright-mcp/
+*.py[cod]
+*.egg-info/
+node_modules/
+dist/
+build/
+htmlcov/
+.coverage*
+
+# Local editor and operating system files
+.codex/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>面试题库</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app-apple.css">
+  <link rel="stylesheet" href="/static/agent/agent.css?v=20261129-1">
+  <script src="/static/app.js?v=20261129-1" defer></script>
+  <script src="/static/agent/store.js?v=20261129-1" defer></script>
+  <script src="/static/agent/api.js?v=20261129-1" defer></script>
+  <script src="/static/agent/render.js?v=20261129-1" defer></script>
+  <script src="/static/agent/settings.js?v=20261129-1" defer></script>
+  <script src="/static/agent/workspace.js?v=20261129-1" defer></script>
+  <script src="/static/governance.js" defer></script>
+  <script src="/static/categories.js" defer></script>
+  <script src="/static/knowledge.js" defer></script>
+  <script src="/static/practice.js" defer></script>
+  <script src="/static/practice-review.js" defer></script>
+  <script src="/static/interview.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">Q</span><span>面试题库<small>本地工作台</small></span></div>
+      <nav class="nav" aria-label="主导航">
+        <button data-view="inbox"><span class="nav-icon">▣</span>待处理 <span id="inbox-count" class="nav-count">0</span></button>
+        <button data-view="questions" class="active"><span class="nav-icon">▤</span>题库</button>
+        <button data-view="knowledge"><span class="nav-icon">◇</span>知识地图</button>
+        <button data-view="practice"><span class="nav-icon">✎</span>答题练习</button>
+        <button data-view="interview"><span class="nav-icon">◎</span>模拟面试</button>
+        <button data-view="search"><span class="nav-icon">⌕</span>检索问答</button>
+        <button data-view="agent"><span class="nav-icon">◫</span>Agent</button>
+        <button data-view="uploads"><span class="nav-icon">↑</span>导入资料</button>
+        <button data-view="sources"><span class="nav-icon">▥</span>采集来源</button>
+      </nav>
+      <div class="sidebar-foot"><span class="status-dot"></span> 本地运行</div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div><span class="eyebrow">INTERVIEW BANK</span><h1 id="page-title">题库</h1></div>
+        <div class="top-actions"><button id="refresh-button" class="icon-button" title="刷新当前页面" aria-label="刷新">↻</button><span id="top-count" class="counter">0 道题</span></div>
+      </header>
+
+      <section id="inbox-view" class="view">
+        <div class="toolbar"><div class="toolbar-label">待处理题目</div><div class="inbox-actions"><div class="segmented" aria-label="候选状态"><button data-inbox-status="pending" class="active" type="button">待处理</button><button data-inbox-status="rejected" type="button">已丢弃</button></div><button id="candidate-cleanup" class="secondary" type="button" hidden>批量清理</button><button id="inbox-refresh" class="secondary">刷新列表</button></div></div>
+        <div class="split-layout">
+          <div class="list-panel"><div id="candidate-list" class="item-list"></div></div>
+          <div id="candidate-detail" class="detail-panel empty-state">选择一道待审核题目</div>
+        </div>
+      </section>
+
+      <section id="questions-view" class="view active">
+        <div class="toolbar filter-bar"><input id="question-filter" type="search" placeholder="搜索题目、答案或标签" aria-label="搜索题目"><select id="category-filter" aria-label="按分类筛选"><option value="">所有分类</option></select><select id="difficulty-filter" aria-label="按难度筛选"><option value="">所有难度</option><option value="basic">基础</option><option value="advanced">进阶</option><option value="expert">高级</option><option value="unknown">未评定</option></select><select id="type-filter" aria-label="按题型筛选"><option value="">所有题型</option><option value="concept">概念解释</option><option value="principle">原理分析</option><option value="implementation">代码实现</option><option value="design">场景设计</option><option value="troubleshooting">故障排查</option><option value="experience">项目经历</option><option value="unknown">未标注</option></select><button id="category-manage" class="secondary" type="button">分类管理</button><button id="question-governance" class="secondary" type="button">质量治理</button><button id="batch-tag" class="secondary" type="button">批量标签</button><button id="question-refresh" class="secondary">刷新</button></div>
+        <div class="split-layout">
+          <div class="list-panel"><div id="question-list" class="item-list"></div></div>
+          <div id="question-detail" class="detail-panel empty-state">选择一道题目</div>
+        </div>
+      </section>
+
+      <dialog id="category-dialog" class="agent-dialog taxonomy-dialog" aria-labelledby="category-title">
+        <div class="governance-heading"><div><h2 id="category-title">分类管理</h2><p class="muted">目录可以生长，题目始终保留。选择父分类会包含全部子分类。</p></div><button id="category-close" class="icon-button" aria-label="关闭分类管理" type="button">×</button></div>
+        <div class="taxonomy-layout"><aside><button id="category-new" class="secondary" type="button">＋ 新建分类</button><div id="category-tree" class="taxonomy-tree" aria-label="分类目录"></div></aside>
+        <div><form id="category-form"><h3 id="category-editor-title">新建分类</h3><p id="category-impact" class="muted"></p><label class="field">名称<input id="category-name" required maxlength="100" placeholder="例如：FastAPI"></label><label class="field">父分类<select id="category-parent"></select></label><label class="field">别名<input id="category-aliases" placeholder="逗号分隔，例如：Fast API"></label><label class="field">匹配关键词<input id="category-keywords" placeholder="用于新题自动匹配，逗号分隔"></label><label class="field">排序<input id="category-order" type="number" value="0"></label><button id="category-save" type="submit" class="primary">保存分类</button></form>
+        <details id="category-danger"><summary>合并、停用与删除</summary><p class="muted">合并和停用会处理整个子树；非空分类需要迁移目标。原题、答案和难度保留。</p><label class="field">迁移到<select id="category-target"></select></label><div class="taxonomy-actions"><button id="category-merge" type="button" class="secondary">合并并迁移</button><button id="category-deactivate" type="button" class="secondary">停用</button><button id="category-delete" type="button" class="secondary">删除空分类</button></div></details></div></div>
+        <details class="taxonomy-more"><summary>分类建议与调整记录</summary><p class="muted">建议只供预览，不会自动改动目录。你也可以对 Agent 说“查看分类目录”或“检查分类建议”。</p><div id="category-suggestions"></div><div id="category-history"></div></details>
+      </dialog>
+
+      <section id="knowledge-view" class="view">
+        <div class="knowledge-heading"><div><span class="eyebrow">KNOWLEDGE SYSTEM <i>LIVE GRAPH</i></span><h2>把散落的题目，连成知识</h2><p class="muted">从知识点、前置关系、题目到来源，一张图看懂学习路径。</p></div></div>
+        <div id="knowledge-summary" class="knowledge-summary" aria-live="polite"></div>
+        <div id="knowledge-commandbar" class="knowledge-commandbar"><label class="knowledge-search"><span aria-hidden="true">⌕</span><input id="knowledge-filter" type="search" placeholder="搜索知识点、别名或主题" aria-label="查找知识点"></label><select id="knowledge-topic" aria-label="选择知识图谱主题"><option value="fastapi">FastAPI</option></select><select id="knowledge-status" aria-label="按覆盖情况筛选"><option value="">全部状态</option><option value="missing">待补齐</option><option value="sparse">题量较少</option><option value="covered">已覆盖</option></select><div class="knowledge-mode" aria-label="图谱视图"><button class="knowledge-mode-button active" data-mode="focus" type="button">聚焦视图</button><button class="knowledge-mode-button" data-mode="path" type="button">学习路径</button><button class="knowledge-mode-button" data-mode="personal" type="button">个人复习</button></div></div>
+        <details id="knowledge-feedback" class="knowledge-feedback"><summary>补题反馈与下一轮建议</summary><div id="knowledge-feedback-content"></div></details>
+        <details id="knowledge-discovery" class="knowledge-discovery"><summary>知识发现候选 · 仅审核后发布</summary><div class="knowledge-discovery-form"><textarea id="knowledge-discovery-text" rows="3" placeholder="粘贴题目、答案或文档片段，提取候选知识点"></textarea><div><input id="knowledge-discovery-source" type="url" placeholder="来源链接（可选）"><button id="knowledge-discovery-extract" class="secondary" type="button">提取候选</button></div></div><div id="knowledge-discovery-list" class="knowledge-discovery-list"><p class="muted">暂无待审核候选。</p></div></details>
+        <details id="knowledge-versions" class="knowledge-versions"><summary>图谱版本与回滚</summary><div id="knowledge-version-list"><p class="muted">正在读取版本历史…</p></div></details>
+        <div class="knowledge-map-shell"><aside class="knowledge-directory"><div class="knowledge-directory-heading"><span>知识域</span><small id="knowledge-domain-label">FASTAPI · PILOT</small><button class="knowledge-directory-toggle" id="knowledge-directory-toggle" type="button" aria-label="收起知识域" aria-expanded="true">‹</button></div><div id="knowledge-list" class="knowledge-list"></div><div class="knowledge-directory-foot"><span class="knowledge-pulse"></span>结构实时同步题库</div></aside><section id="knowledge-canvas" class="knowledge-canvas"><div class="knowledge-canvas-head"><div><strong>关系视图</strong><span id="knowledge-canvas-status">选择一个知识点开始探索</span></div><div class="knowledge-canvas-controls"><label>展开范围<select id="knowledge-hops" aria-label="图谱展开范围"><option value="1">一跳</option><option value="2">两跳</option></select></label><label class="knowledge-display-toggle"><input id="knowledge-show-questions" type="checkbox">题目</label><label class="knowledge-display-toggle"><input id="knowledge-show-sources" type="checkbox">来源</label><button id="knowledge-focus" class="knowledge-canvas-button" type="button">聚焦中心</button><button id="knowledge-fit" class="knowledge-canvas-button" type="button">适配画布</button></div></div><div id="knowledge-graph" class="knowledge-graph" aria-label="知识点局部关系图"><div class="knowledge-graph-empty">从左侧选择一个知识点<br><small>节点之间的连线代表学习顺序、考查关系和原始来源</small></div></div><div class="knowledge-graph-foot"><div class="knowledge-legend"><span class="knowledge-legend-item"><i class="legend-dot legend-topic"></i>主题</span><span class="knowledge-legend-item"><i class="legend-dot legend-knowledge"></i>知识点</span><span class="knowledge-legend-item"><i class="legend-dot legend-question"></i>题目</span><span class="knowledge-legend-item"><i class="legend-dot legend-source"></i>来源</span></div><span id="knowledge-graph-count" class="knowledge-graph-count"></span></div></section><aside id="knowledge-detail-drawer" class="knowledge-detail-drawer" hidden><button id="knowledge-detail-close" class="knowledge-detail-close" type="button">关闭详情</button><div id="knowledge-detail" class="knowledge-detail empty-state">选择一个知识点</div></aside></div>
+      </section>
+
+      <section id="practice-view" class="view">
+        <div class="practice-heading"><span class="eyebrow">PRACTICE</span><h2>先说出你的答案</h2><p class="muted">按自己的节奏练习。提交后对照参考，自评，也可让 DeepSeek 给一句建议。</p></div>
+        <section id="practice-review" class="practice-review" aria-label="复习建议"><p class="muted">正在读取复习记录…</p></section>
+        <form id="practice-start" class="practice-controls"><select id="practice-category" aria-label="练习分类"><option value="">所有分类</option></select><select id="practice-point" aria-label="练习知识点"><option value="">所有知识点</option></select><select id="practice-difficulty" aria-label="练习难度"><option value="">所有难度</option><option value="basic">基础</option><option value="advanced">进阶</option><option value="expert">高级</option><option value="unknown">未评定</option></select><select id="practice-limit" aria-label="练习题数"><option value="1">1 道</option><option value="5" selected>5 道</option><option value="10">10 道</option><option value="20">20 道</option></select><button type="submit" class="primary" id="practice-create">开始练习</button><label class="practice-check"><input id="practice-require-reference" type="checkbox" checked>仅有参考答案</label></form>
+        <details class="practice-history"><summary>最近练习与作答记录 <span id="practice-summary" class="muted"></span></summary><div id="practice-history"></div><p class="muted">自评和模型点评分别记录，不代表客观能力评分。</p></details>
+        <div id="practice-workspace" class="practice-workspace empty-state">选择范围，开始一组练习；或从题目详情直接练习。</div>
+      </section>
+
+      <section id="interview-view" class="view">
+        <div class="practice-heading"><span class="eyebrow">MOCK INTERVIEW</span><h2>模拟面试</h2><p class="muted">逐题作答，保持面试节奏；参考答案只在结束后复盘时查看。</p></div>
+        <form id="interview-start" class="practice-controls"><select id="interview-category" aria-label="面试分类"><option value="">所有分类</option></select><select id="interview-difficulty" aria-label="面试难度"><option value="">所有难度</option><option value="basic">基础</option><option value="advanced">进阶</option><option value="expert">高级</option><option value="unknown">未评定</option></select><select id="interview-limit" aria-label="面试题数"><option value="3">3 道</option><option value="5" selected>5 道</option><option value="10">10 道</option></select><button type="submit" class="primary">开始模拟</button></form>
+        <div id="interview-history" class="practice-history"></div><div id="interview-workspace" class="practice-workspace empty-state">选择范围，开始一次模拟面试。</div>
+      </section>
+
+      <section id="search-view" class="view">
+        <form id="search-form" class="search-form"><input id="search-query" type="search" placeholder="例如：如何评估 RAG 系统？" aria-label="检索问题" required><button type="submit" class="primary">检索</button><button type="button" id="ask-button" class="secondary">AI 回答</button></form>
+        <div id="search-answer" class="answer-band" hidden></div>
+        <div class="section-heading">检索结果 <span id="result-count" class="muted"></span></div>
+        <div id="search-results" class="results empty-state">输入问题开始检索</div>
+      </section>
+
+      <section id="agent-view" class="view" aria-label="Agent 对话">
+        <div class="agent-page-layout">
+          <aside id="agent-session-sidebar" class="agent-session-sidebar" aria-label="Agent 会话管理">
+            <div class="agent-session-heading"><span>◫ 会话</span><kbd>Ctrl K</kbd></div>
+            <button id="agent-new" class="agent-new-conversation" type="button"><span>＋</span> 新建对话</button>
+            <div class="agent-session-history"><div class="conversation-history-label"><span>最近对话</span><span id="agent-conversation-count">0</span></div><div id="agent-conversation-list"></div></div>
+            <details id="agent-advanced"><summary>模板、定时执行与偏好</summary><h3>任务模板</h3><div id="agent-template-list"></div><h3>定时执行</h3><div id="agent-schedule-list"></div><h3>当前偏好</h3><div id="agent-memory-list"></div></details>
+          </aside>
+          <button id="agent-sidebar-backdrop" type="button" aria-label="收起会话列表"></button>
+          <div class="agent-conversation-panel">
+            <header class="agent-conversation-header">
+              <div class="agent-conversation-heading"><button id="agent-mobile-menu" class="agent-icon-button" type="button" aria-label="展开会话列表" aria-controls="agent-session-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M5 8h1M5 12h1"/></svg></button><span id="agent-conversation-label">新会话</span><small id="agent-conversation-meta"></small></div>
+              <div class="agent-header-actions"><button id="agent-rename" class="agent-icon-button" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4L4 16ZM13 7l4 4"/></svg></button><button id="agent-delete" class="agent-icon-button" type="button" title="删除会话" aria-label="删除会话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg></button><button id="model-settings-open" class="agent-model-button" type="button" title="模型设置" aria-label="模型设置"><span class="status-dot"></span><span id="agent-model-label">配置模型</span><span aria-hidden="true">⌄</span></button><span id="model-settings-status" class="sr-only">读取配置状态…</span></div>
+            </header>
+            <div class="agent-conversation-workspace">
+          <div id="agent-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+          <button id="agent-new-messages" class="secondary" type="button" hidden>有新消息 ↓</button>
+          <div class="conversation-composer-wrap"><form id="agent-composer" class="conversation-composer">
+            <label class="sr-only" for="agent-input">给 Agent 发送消息</label>
+            <textarea id="agent-input" rows="2" placeholder="继续提问，或告诉我你想收集哪些面试题…" required></textarea>
+            <div class="conversation-composer-bottom"><button id="agent-attachment" class="conversation-link" type="button" aria-label="导入资料">＋</button><span>说出目标，剩下的交给 Agent</span><span class="composer-mode">✧ 自动分配</span><button id="agent-send" type="submit" class="primary" aria-label="发送">↑</button></div>
+          </form><p id="agent-connection-state" role="status">结果以实际入库回执为准</p></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <dialog id="model-settings-dialog" class="conversation-dialog" aria-labelledby="model-settings-title">
+        <div class="conversation-dialog-head"><div><small>WORKSPACE SETTINGS</small><h2 id="model-settings-title">模型连接</h2><p>供对话、采集与质量审核共同使用。</p></div><button id="model-settings-close" class="icon-button" type="button" aria-label="关闭模型设置">×</button></div>
+        <form id="model-settings-form"><label>模型服务商<select id="model-settings-provider"><option value="deepseek">DeepSeek</option><option value="openai-compatible">OpenAI 兼容接口</option></select></label><label>API Base URL<input id="model-settings-url" type="url" required autocomplete="off" placeholder="https://api.deepseek.com"></label><label>API Key<input id="model-settings-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入 API Key"></label><small>密钥由本机后端加密保存，页面不会回填或写入浏览器存储。</small><label>模型名称<input id="model-settings-model" type="text" required autocomplete="off" placeholder="deepseek-chat"></label><small id="model-settings-source"></small><p id="model-settings-feedback" role="status"></p><div class="conversation-dialog-actions"><button id="model-settings-test" type="button" class="secondary">测试连接</button><button id="model-settings-save" type="submit" class="primary">保存设置</button></div><small>测试会发送一次真实的短请求，可能产生少量模型费用；保存不会测试。</small><button id="model-settings-remove" type="button" class="conversation-link danger">清除本机保存的密钥</button></form>
+      </dialog>
+      <dialog id="conversation-delete-dialog" class="conversation-dialog" aria-labelledby="conversation-delete-title"><div class="conversation-dialog-head"><h2 id="conversation-delete-title">删除会话？</h2></div><p id="conversation-delete-explanation"></p><div class="conversation-dialog-actions"><button id="conversation-delete-cancel" class="secondary" type="button">保留会话</button><button id="conversation-delete-confirm" class="primary danger" type="button">确认删除</button></div></dialog>
+      <dialog id="quality-preview-dialog" class="agent-dialog">
+        <h2>确认批量操作</h2>
+        <div id="quality-preview-content" class="quality-preview-content"></div>
+        <div class="agent-dialog-actions"><button id="quality-preview-cancel" class="secondary" type="button">返回</button><button id="quality-preview-apply" class="primary" type="button">确认应用</button></div>
+      </dialog>
+      <dialog id="governance-dialog" class="agent-dialog governance-dialog" aria-labelledby="governance-title">
+        <div class="governance-heading"><div><h2 id="governance-title">题目体检</h2><p class="muted">正常题自动通过，你只需要核查问题。</p></div><button id="governance-close" class="icon-button" type="button" aria-label="关闭题目体检">×</button></div>
+        <div id="governance-summary" class="governance-stats" aria-live="polite"></div>
+        <div class="governance-main-actions"><button id="governance-start" class="primary" type="button">检查新增和变更</button><button id="governance-continue" class="secondary" type="button" hidden>继续检查</button><button id="governance-legacy-pass" class="secondary" type="button" hidden>应用全部通过项</button><button id="governance-resume-batch" class="secondary" type="button" hidden>继续批量处理</button></div>
+        <div class="governance-progress"><span id="governance-progress-text" role="status"></span><button id="governance-pause" class="secondary" type="button" hidden>暂停</button></div>
+        <progress id="governance-progress" max="1" value="0" aria-label="检查进度" hidden></progress>
+        <div class="governance-report-toolbar"><label class="field">待处理问题<select id="governance-verdict"><option value="issues">全部问题</option><option value="reject">质量问题</option><option value="duplicate">疑似重复</option><option value="review">需要判断</option></select></label><button id="governance-select-page" class="secondary" type="button">选择本页</button><button id="governance-select-all" class="secondary" type="button">选择全部结果</button></div>
+        <div id="governance-items" class="governance-items empty-state">正在读取检查结果…</div>
+        <div class="governance-pagination"><button id="governance-prev" class="secondary" type="button">上一页</button><span id="governance-page" class="muted"></span><button id="governance-next" class="secondary" type="button">下一页</button></div>
+        <details class="governance-advanced"><summary>更多设置与记录</summary>
+          <div class="governance-controls"><label class="field">检查范围<select id="governance-scope"><option value="all">全部题库</option><option value="filtered">题库当前筛选结果</option></select></label><label class="governance-check"><input id="governance-full" type="checkbox">重新检查未变化的题目</label><label class="governance-check"><input id="governance-model" type="checkbox">DeepSeek 复核（最多 10 次调用）</label></div>
+          <label class="field">历史检查<select id="governance-history"><option value="">查看历史摘要</option></select></label><p id="governance-history-summary" class="muted"></p>
+          <details><summary>最近处理记录与撤销</summary><div id="governance-applications" class="governance-applications"></div></details>
+        </details>
+        <div id="governance-batch-bar" class="agent-dialog-actions" hidden><span id="governance-selection" class="muted"></span><button id="governance-clear" class="secondary" type="button">取消选择</button><button id="governance-keep" class="secondary" type="button">保留所选</button><button id="governance-apply" class="primary" type="button">按建议处理</button></div>
+      </dialog>
+
+      <section id="uploads-view" class="view">
+        <form id="link-form" class="link-form">
+          <label for="link-input">原帖链接</label>
+          <textarea id="link-input" rows="4" placeholder="每行一条网页或原帖链接" required></textarea>
+          <div class="link-form-actions"><span>一次最多 20 条链接</span><button id="link-submit" type="submit" class="primary">导入链接</button></div>
+        </form>
+        <div class="section-heading">链接导入结果</div><div id="link-results" class="upload-results empty-state">尚未提交链接</div>
+        <form id="upload-form" class="upload-zone"><input id="upload-input" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" multiple><div class="upload-symbol">↑</div><strong>选择图片或 PDF</strong><span>支持 PNG、JPEG、WebP 和 PDF</span><button type="submit" class="primary">导入文件</button></form>
+        <div class="section-heading">本次导入</div><div id="upload-results" class="upload-results empty-state">尚未选择文件</div>
+      </section>
+      <section id="sources-view" class="view">
+        <div class="source-status"><span id="model-status" role="status">正在检查模型状态</span><button id="model-check" class="secondary" type="button">测试连接</button></div>
+        <form id="schedule-form" class="source-status"><span id="schedule-status" role="status">正在检查自动采集</span><label for="schedule-time">每日时间</label><input id="schedule-time" type="time" value="09:00" required><button id="schedule-save" class="secondary" type="submit">设置自动采集</button></form>
+        <form id="source-form" class="source-form">
+          <label class="field">平台<select id="source-platform"><option value="douyin">抖音</option><option value="xhs">小红书</option><option value="nowcoder">牛客</option><option value="github">GitHub</option></select></label>
+          <label class="field">主题<input id="source-topic" type="text" value="AI Agent" required></label>
+          <label class="field">搜索关键词<input id="source-keywords" type="text" placeholder="例如：Agent 面试题" required></label>
+          <label class="field">每日上限<input id="source-limit" type="number" min="1" max="50" value="10" required></label>
+          <button type="submit" class="primary">添加来源</button>
+        </form>
+        <form id="creator-form" class="source-form">
+          <label class="field">平台<select id="creator-platform"><option value="douyin">抖音</option><option value="xhs">小红书</option></select></label>
+          <label class="field">博主名称<input id="creator-name" type="text" placeholder="例如：小流浪_coding" required></label>
+          <label class="field">博主主页链接<input id="creator-url" type="url" placeholder="粘贴博主主页的完整链接" required></label>
+          <label class="field">每日上限<input id="creator-limit" type="number" min="1" max="50" value="10" required></label>
+          <button type="submit" class="primary">关注博主</button>
+        </form>
+        <div class="section-heading source-heading">关键词与博主 <button id="source-refresh" class="secondary" type="button">刷新</button></div>
+        <div id="source-list" class="source-list empty-state">暂无采集来源</div>
+        <div class="section-heading source-heading">Agent 发现的来源 <button id="agent-discover" class="secondary" type="button">立即发现</button></div>
+        <div id="agent-source-list" class="source-list empty-state">暂无发现的来源</div>
+        <div class="section-heading">来源质量</div>
+        <div id="source-quality" class="source-list empty-state">暂无评分数据</div>
+        <div class="section-heading">Agent 决策记录</div>
+        <div id="agent-decisions" class="source-list empty-state">暂无决策记录</div>
+        <div class="section-heading">运行记录</div>
+        <div id="source-runs" class="source-list empty-state">暂无运行记录</div>
+      </section>
+      <div id="toast" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+</body>
+</html>

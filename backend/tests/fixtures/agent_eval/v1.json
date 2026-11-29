@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "reviewed_by": "manual",
+  "rag_eval": {
+    "documents": [
+      {"id": "fastapi-async", "title": "FastAPI 如何处理异步请求？", "answer": "使用 async def 定义异步路由。"},
+      {"id": "redis-rdb", "title": "Redis RDB 持久化是什么？", "answer": "RDB 定期生成内存快照。"},
+      {"id": "java-pool", "title": "Java 线程池有什么作用？", "answer": "复用线程并限制并发数量。"}
+    ],
+    "queries": [
+      {"query": "FastAPI 异步请求怎么处理？", "expected_document_id": "fastapi-async"},
+      {"query": "Redis RDB 持久化快照", "expected_document_id": "redis-rdb"},
+      {"query": "Java 线程池复用线程", "expected_document_id": "java-pool"}
+    ]
+  },
+  "cases": [
+    {
+      "id": "fastapi-web-answered",
+      "format": "web",
+      "source_url": "https://fastapi.tiangolo.com/tutorial/dependencies/",
+      "topic": "FastAPI",
+      "title": "FastAPI 面试题",
+      "segments": [{"location": "post text", "text": "什么是 FastAPI 依赖注入？\n答案：把公共逻辑声明为依赖，由框架统一提供。"}],
+      "expected": [{"question": "什么是 FastAPI 依赖注入？", "answer": "把公共逻辑声明为依赖，由框架统一提供。"}]
+    },
+    {
+      "id": "redis-web-mixed",
+      "format": "web",
+      "source_url": "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
+      "topic": "Redis",
+      "title": "Redis 持久化面试题",
+      "segments": [{"location": "post text", "text": "什么是 Redis RDB？\n答案：定期生成数据快照。\nRedis AOF 如何工作？"}],
+      "expected": [{"question": "什么是 Redis RDB？", "answer": "定期生成数据快照。"}, {"question": "Redis AOF 如何工作？", "answer": null}]
+    },
+    {
+      "id": "java-numbered",
+      "format": "web",
+      "source_url": "https://docs.oracle.com/javase/tutorial/essential/concurrency/",
+      "topic": "Java",
+      "title": "Java 并发面试题",
+      "segments": [{"location": "post text", "text": "1. 请解释 Java 线程池的作用\n答案：复用线程并控制并发数量。"}],
+      "expected": [{"question": "请解释 Java 线程池的作用", "answer": "复用线程并控制并发数量。"}]
+    },
+    {
+      "id": "rag-pdf-two-pages",
+      "format": "pdf_text",
+      "source_url": null,
+      "topic": "RAG",
+      "title": "自制 RAG 练习 PDF",
+      "segments": [{"location": "page 1", "text": "什么是 RAG？"}, {"location": "page 2", "text": "答案：检索增强生成。"}],
+      "expected": [{"question": "什么是 RAG？", "answer": "检索增强生成。"}]
+    },
+    {
+      "id": "agent-image-ocr",
+      "format": "image_ocr",
+      "source_url": null,
+      "topic": "Agent",
+      "title": "自制 Agent 练习截图",
+      "segments": [{"location": "image 1", "text": "Agent 如何调用工具？\n答案：先生成结构化工具参数，再由程序校验执行。"}],
+      "expected": [{"question": "Agent 如何调用工具？", "answer": "先生成结构化工具参数，再由程序校验执行。"}]
+    },
+    {
+      "id": "off-topic-result",
+      "format": "web",
+      "source_url": null,
+      "topic": "FastAPI",
+      "title": "Agent 面试题",
+      "segments": [{"location": "post text", "text": "什么是 Agent？\n答案：能够调用工具完成任务的系统。"}],
+      "expected": [],
+      "reject_source": true
+    },
+    {
+      "id": "rag-near-duplicate",
+      "format": "web",
+      "source_url": null,
+      "topic": "RAG",
+      "title": "RAG 面试题",
+      "segments": [{"location": "post text", "text": "RAG 是什么？\n答案：检索增强生成。"}],
+      "expected": [{"question": "RAG 是什么？", "answer": "检索增强生成。", "duplicate_of": "rag-pdf-two-pages"}]
+    },
+    {
+      "id": "misleading-caption",
+      "format": "image_ocr",
+      "source_url": null,
+      "topic": "FastAPI",
+      "title": "FastAPI 面试题领取",
+      "segments": [{"location": "image 1", "text": "FastAPI 面试题领取\n扫码查看完整答案"}],
+      "expected": []
+    }
+  ]
+}

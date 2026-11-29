@@ -1,0 +1,41 @@
+services:
+  api:
+    build: .
+    image: interview-bank:local
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      INTERVIEW_BANK_API_KEY: ${INTERVIEW_BANK_API_KEY:-}
+      INTERVIEW_BANK_API_BASE: ${INTERVIEW_BANK_API_BASE:-https://api.deepseek.com}
+      INTERVIEW_BANK_CHAT_MODEL: ${INTERVIEW_BANK_CHAT_MODEL:-deepseek-chat}
+      INTERVIEW_BANK_EMBEDDING_MODEL: ${INTERVIEW_BANK_EMBEDDING_MODEL:-}
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - bank_data:/app/local-data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  worker:
+    build: .
+    image: interview-bank:local
+    command: ["python", "-m", "app.jobs.worker", "--interval-seconds", "300"]
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      INTERVIEW_BANK_API_KEY: ${INTERVIEW_BANK_API_KEY:-}
+      INTERVIEW_BANK_API_BASE: ${INTERVIEW_BANK_API_BASE:-https://api.deepseek.com}
+      INTERVIEW_BANK_CHAT_MODEL: ${INTERVIEW_BANK_CHAT_MODEL:-deepseek-chat}
+      INTERVIEW_BANK_EMBEDDING_MODEL: ${INTERVIEW_BANK_EMBEDDING_MODEL:-}
+    volumes:
+      - bank_data:/app/local-data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  bank_data:

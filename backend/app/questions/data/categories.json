@@ -1,0 +1,356 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": 1,
+      "name": "Agent 核心题库",
+      "parent_id": null,
+      "aliases": [],
+      "keywords": [],
+      "weights": {},
+      "sort_order": -1,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": null
+    },
+    {
+      "id": 2,
+      "name": "后端开发",
+      "parent_id": null,
+      "aliases": [],
+      "keywords": [],
+      "weights": {},
+      "sort_order": 100,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": null
+    },
+    {
+      "id": 3,
+      "name": "Tool Calling、MCP、Skills、A2A",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "工具调用": 8,
+        "工具幻觉": 9,
+        "Skills": 7,
+        "MCP": 7,
+        "A2A": 7,
+        "ACP": 7
+      },
+      "sort_order": 0,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Tool Calling、MCP、Skills、A2A"
+    },
+    {
+      "id": 4,
+      "name": "安全、权限与生产可靠性",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "安全": 9,
+        "可靠性": 4,
+        "超时": 2,
+        "重试": 2
+      },
+      "sort_order": 1,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "安全、权限与生产可靠性"
+    },
+    {
+      "id": 5,
+      "name": "Context、Memory 与 Compaction",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "Context": 6,
+        "Memory": 8,
+        "Compaction": 7
+      },
+      "sort_order": 2,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Context、Memory 与 Compaction"
+    },
+    {
+      "id": 6,
+      "name": "评测、Benchmark 与可观测性",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "评测": 9,
+        "可观测性": 7
+      },
+      "sort_order": 3,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "评测、Benchmark 与可观测性"
+    },
+    {
+      "id": 7,
+      "name": "多 Agent、Workflow 与规划",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "多 Agent": 7,
+        "Workflow": 5,
+        "LangGraph": 6,
+        "规划与路由": 6
+      },
+      "sort_order": 4,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "多 Agent、Workflow 与规划"
+    },
+    {
+      "id": 8,
+      "name": "Coding Agent、Context Engineering 与 Harness",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "Coding Agent": 7,
+        "Context Engineering": 8,
+        "Harness": 7
+      },
+      "sort_order": 5,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Coding Agent、Context Engineering 与 Harness"
+    },
+    {
+      "id": 9,
+      "name": "Prompt、结构化输出与幻觉",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "Prompt": 7,
+        "结构化输出": 8,
+        "幻觉": 8
+      },
+      "sort_order": 6,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Prompt、结构化输出与幻觉"
+    },
+    {
+      "id": 10,
+      "name": "RAG、检索与知识库",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "RAG": 6,
+        "检索": 5,
+        "向量数据库": 4
+      },
+      "sort_order": 7,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "RAG、检索与知识库"
+    },
+    {
+      "id": 11,
+      "name": "LLM 基础、训练、微调与推理",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "LLM": 3,
+        "LLM API": 4,
+        "模型基础": 7,
+        "模型训练": 6,
+        "模型微调": 7,
+        "模型部署": 6,
+        "模型推理": 6
+      },
+      "sort_order": 8,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "LLM 基础、训练、微调与推理"
+    },
+    {
+      "id": 12,
+      "name": "Agent 基础、框架与架构",
+      "parent_id": 1,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "Agent": 2,
+        "ReAct": 5,
+        "Reflection": 5,
+        "Agent 优化": 7,
+        "AI 工具": 6,
+        "Agent 架构": 7
+      },
+      "sort_order": 9,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Agent 基础、框架与架构"
+    },
+    {
+      "id": 13,
+      "name": "Python、FastAPI 与异步编程",
+      "parent_id": 2,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "FastAPI": 5,
+        "Python": 1,
+        "异步": 3,
+        "ASGI": 4
+      },
+      "sort_order": 10,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Python、FastAPI 与异步编程"
+    },
+    {
+      "id": 14,
+      "name": "Java、并发与 JVM",
+      "parent_id": 2,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "Java": 4,
+        "HashMap": 6,
+        "并发与线程": 6
+      },
+      "sort_order": 11,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "Java、并发与 JVM"
+    },
+    {
+      "id": 15,
+      "name": "数据库、缓存与搜索",
+      "parent_id": 2,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "数据库": 5,
+        "缓存": 5,
+        "向量数据库": 3
+      },
+      "sort_order": 12,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "数据库、缓存与搜索"
+    },
+    {
+      "id": 16,
+      "name": "分布式、网络与系统",
+      "parent_id": 2,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "分布式": 5,
+        "网络与系统": 5
+      },
+      "sort_order": 13,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "分布式、网络与系统"
+    },
+    {
+      "id": 17,
+      "name": "系统设计与性能优化",
+      "parent_id": 2,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "系统设计": 5,
+        "性能优化": 8
+      },
+      "sort_order": 14,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "系统设计与性能优化"
+    },
+    {
+      "id": 18,
+      "name": "算法与数据结构",
+      "parent_id": 2,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "算法": 5,
+        "数据结构": 3
+      },
+      "sort_order": 15,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "算法与数据结构"
+    },
+    {
+      "id": 19,
+      "name": "项目经历与行为面试",
+      "parent_id": null,
+      "aliases": [],
+      "keywords": [],
+      "weights": {
+        "项目经历": 5,
+        "行为面试": 6,
+        "项目背景": 1
+      },
+      "sort_order": 16,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": "项目经历与行为面试"
+    },
+    {
+      "id": 20,
+      "name": "待分类",
+      "parent_id": null,
+      "aliases": [],
+      "keywords": [],
+      "weights": {},
+      "sort_order": 999,
+      "active": true,
+      "origin": "system",
+      "seed_key": null
+    },
+    {
+      "id": 21,
+      "name": "评测、安全与可靠性",
+      "parent_id": null,
+      "aliases": [],
+      "keywords": [],
+      "weights": {},
+      "sort_order": 0,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": null
+    },
+    {
+      "id": 22,
+      "name": "Agent 评测",
+      "parent_id": 6,
+      "aliases": [
+        "Agent Evaluation",
+        "Agent Evals",
+        "智能体评测"
+      ],
+      "keywords": [
+        "Agent评测",
+        "Agent评估",
+        "轨迹评测",
+        "LLM-as-a-Judge",
+        "tau-bench"
+      ],
+      "weights": {},
+      "sort_order": 0,
+      "active": true,
+      "origin": "builtin",
+      "seed_key": null
+    }
+  ]
+}
