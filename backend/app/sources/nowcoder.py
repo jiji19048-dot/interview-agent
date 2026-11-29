@@ -25,8 +25,10 @@ class _PageParser(HTMLParser):
         if tag == "a":
             href = dict(attrs).get("href")
             if href:
-                path = urlparse(href).path
-                if re.fullmatch(r"/discuss/\d+", path):
+                parsed = urlparse(href)
+                path = parsed.path.rstrip('/')
+                allowed_host = not parsed.netloc or parsed.hostname in {'nowcoder.com', 'www.nowcoder.com', 'm.nowcoder.com'}
+                if allowed_host and re.fullmatch(r"/(?:discuss/\d+|feed/main/detail/[a-fA-F0-9]{32})", path):
                     self.links.append(path)
         if tag in {"p", "br", "div", "li", "h1", "h2", "h3"}:
             self.parts.append("\n")
@@ -51,7 +53,7 @@ def _content_data(page: str, expected_id: str) -> dict:
     state, _ = json.JSONDecoder().raw_decode(page[match.end():].lstrip())
     for item in state.get("prefetchData", {}).values():
         data = item.get("ssrCommonData", {}).get("contentData", {})
-        if str(data.get("id")) == expected_id:
+        if expected_id in {str(data.get("id")), str(data.get("uuid"))}:
             return data
     raise ValueError("Nowcoder post body was not available")
 
@@ -70,6 +72,8 @@ class NowcoderCollector:
         if fallback and all(word.casefold() != fallback.casefold() for word in keywords):
             queries.append(fallback)
         seen_paths: set[str] = set()
+        seen_posts: set[str] = set()
+        unreadable_posts = 0
         posts = []
         for index, keyword in enumerate(queries):
             if index >= len(keywords) and posts:
@@ -90,6 +94,11 @@ class NowcoderCollector:
                         continue
                     raise
                 except ValueError:
+                    unreadable_posts += 1
+                    continue
+                # Both URL formats can refer to the same numeric post identity.
+                source_id = str(data.get('id') or source_id)
+                if source_id in seen_posts:
                     continue
                 content_parser = _PageParser()
                 content_parser.feed(data.get("content") or "")
@@ -107,17 +116,20 @@ class NowcoderCollector:
                     title, text, source_query,
                 ):
                     continue
-                timestamp = data.get("createTime")
+                timestamp = data.get("createTime") or data.get("createdAt")
                 published = datetime.fromtimestamp(timestamp / 1000, timezone.utc) if timestamp else None
                 posts.append(SourcePost(
                     platform="nowcoder", source_id=source_id, canonical_url=url,
                     title=data.get("title"), body_text=text, published_at=published,
                     fetched_at=datetime.now(timezone.utc), content_kind="interview",
                 ))
+                seen_posts.add(source_id)
                 if len(posts) >= limit:
                     break
             if len(posts) >= limit:
                 break
+        if not posts and unreadable_posts:
+            raise RuntimeError(f'牛客 {unreadable_posts} 个帖子正文无法解析，请稍后重试或检查页面格式')
         return posts
 
     async def __call__(self, config: dict) -> list[SourcePost]:

@@ -20,7 +20,9 @@ def web_hits(args):
         if key not in seen:
             seen.add(key)
             result.append(hit)
-        if len(result) == 3:
+        # The search contract already bounds a response to ten hits. Recovery
+        # and execution must cover the same list, including hits after old URLs.
+        if len(result) == 10:
             break
     return result
 

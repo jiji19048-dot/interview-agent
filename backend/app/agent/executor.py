@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import time
 from contextlib import nullcontext
 from contextvars import ContextVar
@@ -496,6 +497,7 @@ class TaskExecutor:
 
     def _source_diagnostics(self, task):
         errors=[];succeeded=False;empty_web_search=False;collected_web=False
+        already_seen=0;empty_sources=0
         for event in self.tasks.list_events(task['id']):
             if event['kind'] not in {'tool','tool_recovered'} or not (event.get('idempotency_key') or '').startswith(f"v{task['version']}:"):
                 continue
@@ -508,12 +510,19 @@ class TaskExecutor:
             elif event['tool_name'] in {'collect_web_pages','collect_keyword_source'}:
                 if event['tool_name']=='collect_web_pages':collected_web=True
                 for source in result.get('sources',[result]):
+                    already_seen += source.get('status') == 'already_seen'
+                    empty_sources += source.get('status') in {'no_results','leads_only'}
                     if source.get('status') in {'failed','blocked','login_required'}:
-                        errors.append({'source':source.get('platform','web'),'code':source['status'].upper(),
-                                       'message':'来源未能正常访问或采集','retryable':source['status']=='failed'})
-                    elif source.get('status') in {'done','no_results','leads_only'}:succeeded=True
+                        detail=str(source.get('error') or '')
+                        limited=bool(re.search(r'rate.?limit|too many requests|HTTP(?: Error)? 429',detail,re.I))
+                        errors.append({'source':source.get('platform','web'),
+                                       'code':'RATE_LIMIT' if limited else source['status'].upper(),
+                                       'message':'来源请求受到限流，请稍后重试' if limited else '来源未能正常访问或采集',
+                                       'retryable':limited or source['status']=='failed'})
+                    elif source.get('status') in {'done','no_results','leads_only','already_seen','recovered'}:succeeded=True
         succeeded=succeeded or empty_web_search and not collected_web
-        return {'source_errors':errors,'all_sources_failed':bool(errors) and not succeeded}
+        return {'source_errors':errors,'all_sources_failed':bool(errors) and not succeeded,
+                'already_seen_count':already_seen,'empty_source_count':empty_sources}
 
     async def _execute_claimed(self, task: dict, run_id: str) -> dict:
         plan = TaskPlan.model_validate(task["plan"])
@@ -674,7 +683,7 @@ class TaskExecutor:
                     **({'collection_engine':engine,
                         'outcome':'source_failed' if all_failed else 'target_reached' if total>=plan.limit else ('partial' if total else 'no_results'),
                         'target_reached':total>=plan.limit,
-                        'reason':'授权来源未能正常访问，本轮未完成采集。' if all_failed else '已达到目标题量。' if total>=plan.limit else '本轮允许的来源与策略已执行完，尚未达到目标题量。'}
+                        'reason':'授权来源未能正常访问，本轮未完成采集。' if all_failed else '已达到目标题量。' if total>=plan.limit else '本轮搜索与采集已结束，尚未达到目标题量。'}
                        if engine=='autogen_groupchat' else {}),
                 }))
             return current
