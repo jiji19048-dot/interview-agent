@@ -81,10 +81,15 @@ def test_groupchat_tool_limit_is_cumulative_across_resume(tmp_path):
     tasks,questions,task,executor=scenario(tmp_path)
     executor.max_calls=1
     assert asyncio.run(executor.run_next())['status']=='needs_attention'
+    from app.agent.task_actions import ActionBlocked
+    runs=tasks.list_runs(task['id'])
+    with pytest.raises(ActionBlocked):tasks.set_task_status(task['id'],'queued')
+    assert tasks.list_runs(task['id'])==runs
+    executor.execution_control.extend(task['id'],revision=1,tool_calls=1,model_calls=0,request_id='explicit-tool-extension')
     tasks.set_task_status(task['id'],'queued')
     result=asyncio.run(TaskExecutor(tasks,questions,None,search=lambda q:[],max_calls=1).run_next())
-    assert result['status']=='needs_attention'
-    assert result['summary']['tool_calls']==1
+    assert result['status']=='completed'
+    assert result['summary']['tool_calls']==2
 
 
 def populated(tmp_path):
@@ -150,10 +155,13 @@ def test_hard_turn_limit_pauses_instead_of_claiming_success(tmp_path):
         row=db.execute('SELECT state_json FROM collection_group_checkpoints').fetchone()
         state=json.loads(row[0]);state['turns']=64
         db.execute('UPDATE collection_group_checkpoints SET state_json=?',(json.dumps(state),))
-    tasks.set_task_status(task['id'],'queued')
-    result=asyncio.run(TaskExecutor(tasks,questions,None,search=lambda q:[]).run_next())
-    assert result['status']=='needs_attention',result
-    assert '轮次' in result['summary']['reason']
+    from app.agent.task_actions import ActionBlocked,TaskActionService
+    runs=tasks.list_runs(task['id'])
+    with pytest.raises(ActionBlocked):tasks.set_task_status(task['id'],'queued')
+    state=TaskActionService(tasks).read_action_state(task['id'])
+    assert state['reason_code']=='TURN_LIMIT_REACHED' and '轮次' in state['message']
+    assert tasks.list_runs(task['id'])==runs
+    assert tasks.get_task(task['id'])['status']=='needs_attention'
 
 
 def test_outer_cancellation_does_not_drain_team_into_next_write(tmp_path):

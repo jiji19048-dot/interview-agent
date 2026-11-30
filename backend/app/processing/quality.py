@@ -15,7 +15,7 @@ from app.sources.relevance import TECHNICAL_TERMS, mentions_term, collection_con
 from app.questions.identity import concept_key
 
 
-VERSION = "question-quality-v2-20261127"
+VERSION = 'question-quality-v3-20261130'
 DIFFICULTIES = {"basic", "advanced", "expert", "unknown"}
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,10 @@ def _topic_result(text: str, context: str) -> str:
         return "uncertain"
     direct = any(mentions_term(text, term) for term in focuses)
     allowed = set(focuses) | {child for term in focuses for child in SUPPORT.get(term, ())}
-    technologies = (*TECHNICAL_TERMS, "jvm", "hashmap", "spring", "innodb", "memcached", "mongodb", "elasticsearch", "kafka")
+    technologies = (*TECHNICAL_TERMS, "jvm", "hashmap", "spring", "innodb", "memcached", "mongodb", "elasticsearch", "kafka",
+                    "大模型", "llm", "function call", "function calling", "a2a", "transformer", "分词器")
+    if any(term in focuses for term in ('agent','rag')):
+        allowed.update({'大模型','llm','function call','function calling','a2a','transformer','分词器'})
     if not direct and any(mentions_term(text, term) and term not in allowed for term in technologies):
         return "unrelated"
     if any(mentions_term(text, term) or any(mentions_term(text, child) for child in SUPPORT.get(term, ()))

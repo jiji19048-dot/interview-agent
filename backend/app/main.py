@@ -156,6 +156,11 @@ class AgentApprovalRequest(BaseModel):
     version: int = Field(ge=1)
 
 
+class AgentResumeRequest(BaseModel):
+    version: int = Field(ge=1)
+    request_id: str = Field(min_length=1,max_length=100)
+
+
 class ConversationRenameRequest(BaseModel):
     title: str = Field(min_length=1, max_length=80)
 
@@ -307,7 +312,7 @@ def create_app(
 
     @application.get('/api/version')
     def application_version():
-        return {'app_version':'2026.11.30-public.2','ui_version':'20261129-1',
+        return {'app_version':'2026.11.30-public.3','ui_version':'20261130-1',
                 'schema_version':'execution-receipts-events-coordinator-v1',
                 'model_config_revision':model_settings.public()['revision'],
                 'data_root_id':hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16],
@@ -590,7 +595,8 @@ def create_app(
             "route_feedback": agent_repository.list_route_feedback(conversation_id),
             "tool_events": agent_repository.list_conversation_tool_events(conversation_id),
             "workflows": agent_repository.list_workflows(conversation_id),
-            "tasks": agent_repository.list_tasks(conversation_id),
+            "tasks": [{**task,'action_state':agent_executor.actions.read_action_state(task['id'])}
+                      for task in agent_repository.list_tasks(conversation_id)],
             "memories": agent_executor.memory.recall_preferences('local_user', str(conversation_id)),
         }
 
@@ -694,6 +700,7 @@ def create_app(
         if task is None:
             raise HTTPException(404, "Task does not exist")
         from app.agent.runtime.router import RouterController
+        task={**task,'action_state':agent_executor.actions.read_action_state(task_id)}
         return {"task": task, "events": agent_repository.list_events(task_id),
                 "router_routes": RouterController.public_routes(root/'agent-runtime.sqlite',task['conversation_id']),
                 "knowledge_goal": agent_executor.improvement.goal(task_id,task['version']),
@@ -731,12 +738,16 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
 
     @application.post("/api/agent/tasks/{task_id}/resume")
-    def resume_agent_task(task_id: int, background_tasks: BackgroundTasks) -> dict:
+    def resume_agent_task(task_id: int, background_tasks: BackgroundTasks, data: AgentResumeRequest | None = None) -> dict:
+        from app.agent.task_actions import ActionBlocked
         try:
-            task = agent_repository.set_task_status(task_id, "queued")
+            task,dispatch = agent_repository.request_resume(task_id,
+                version=data.version if data else None,request_id=data.request_id if data else None)
+        except ActionBlocked as exc:
+            raise HTTPException(409,exc.state) from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        background_tasks.add_task(agent_service.execute_approved_task, task_id)
+        if dispatch:background_tasks.add_task(agent_service.execute_approved_task, task_id)
         return task
 
     @application.post("/api/agent/tasks/{task_id}/cancel")

@@ -109,7 +109,10 @@ class ResourceLedger:
             for dimension,amount in (('input_tokens',input_estimate),('output_tokens',output_limit),('cost',cost)):
                 available=info[dimension]['available']
                 if available is not None and (available<0 or amount is None or amount>available):
-                    raise BudgetExhausted('根任务Token或费用估算预算不足，已暂停；请明确追加后继续。')
+                    error=BudgetExhausted('根任务Token或费用估算预算不足，已暂停；请明确追加后继续。',kind='resource')
+                    error.code='RESOURCE_BUDGET_EXHAUSTED'
+                    error.required_resources={'input_tokens':input_estimate,'output_tokens':output_limit,'cost':cost}
+                    raise error
             key=uuid4().hex
             db.execute('''INSERT INTO resource_requests(id,root,actor_group,model,state,input_hold,output_hold,cost_hold)
                           VALUES (?,?,?,?,'reserved',?,?,?)''',(key,root,group,model,input_estimate,output_limit,cost))

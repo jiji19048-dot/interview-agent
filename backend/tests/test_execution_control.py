@@ -88,7 +88,7 @@ def test_completed_run_releases_slot_but_paused_retains(tmp_path):
         control.begin(task(2), 'another', tool_limit=2)
 
 
-def test_cancelled_read_cost_uncertainty_does_not_hold_domain_slot(tmp_path):
+def test_cancelled_read_cost_uncertainty_keeps_slot_until_drain(tmp_path):
     control=ExecutionControl(tmp_path/'runtime.sqlite')
     session=control.begin(task(),'run',tool_limit=2)
     reservation=control.reserve_tool(session,'read-search')
@@ -97,7 +97,7 @@ def test_cancelled_read_cost_uncertainty_does_not_hold_domain_slot(tmp_path):
     control.synchronize({**task(),'status':'cancelled'})
     root=control.inspect(1)['root']
     assert root['unknown_effects'] is False
-    assert root['slot_owned'] is False
+    assert root['slot_owned'] is True  # Cancellation alone is not a drain receipt.
     assert control.inspect(1)['budget']['tool_calls']['used']==1
 
 

@@ -33,6 +33,9 @@ class RouterSummary:
         if facts['receipt_ids']:
             summary = {**summary, **facts, 'accounting':'committed_receipts'}
         result = execution_result({**task,'summary':summary})
+        from app.agent.runtime.execution_control import ExecutionControl
+        runtime=ExecutionControl.read_snapshot(self.tasks.path.parent/'agent-runtime.sqlite',task_id)
+        if runtime and runtime.get('budget'):result['budget']=runtime['budget']
         runs = self.tasks.list_runs(task_id)
         run_id = runs[-1]['id'] if runs else 'control'
         wire = json.dumps(result,ensure_ascii=False,sort_keys=True)
@@ -97,8 +100,11 @@ class RouterSummary:
             lines.append(f"来源情况：{error['source']} · {error['message']}")
         if result.get('reason'):
             lines.append(str(result['reason'])[:400])
-        if result.get('control_error')=='BUDGET_EXHAUSTED':
-            lines.append('已有成果已保留。可明确追加调用额度后继续，或取消后续执行。')
+        if result.get('budget'):
+            budget=result['budget'];models=budget['model_calls'];tools=budget['tool_calls']
+            lines.append(f"当前任务累计调用：模型 {models['used']} / {models['limit'] if models['limit'] is not None else '不限'} 次，工具 {tools['used']} / {tools['limit'] if tools['limit'] is not None else '不限'} 次。")
+        if result.get('control_error') in {'BUDGET_EXHAUSTED','MODEL_BUDGET_EXHAUSTED','TOOL_BUDGET_EXHAUSTED','RESOURCE_BUDGET_EXHAUSTED'}:
+            lines.append('已有成果已保留。可明确调整对应预算后继续，或取消后续执行。')
         elif state=='needs_reconciliation':
             lines.append('核对完成前不会重复写入，请先查看待核对记录。')
         elif not result['target_reached'] and state!='cancelled':

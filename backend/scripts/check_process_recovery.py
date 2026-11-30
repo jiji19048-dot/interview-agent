@@ -97,12 +97,24 @@ def main():
             summary=recovered['summaries'][-1]['result']
             assert tasks.get_task(task['id'])['status']=='needs_attention'
             assert summary['new_questions']==1
+            # Unknown writes cannot be bypassed by clicking Continue. The host
+            # first resolves persisted source receipts without reissuing tools.
+            blocked=httpx.post(base+f"/api/agent/tasks/{task['id']}/resume",timeout=20)
+            assert blocked.status_code==409
+            assert blocked.json()['detail']['reason_code']=='WRITE_RECONCILIATION_REQUIRED'
+            effects=httpx.get(base+f"/api/agent/tasks/{task['id']}/unknown-effects",timeout=5).json()
+            assert effects
+            for effect in effects:
+                resolution=httpx.post(base+f"/api/agent/tasks/{task['id']}/unknown-effects/{effect['reservation_id']}/reconcile",timeout=10)
+                assert resolution.status_code==200,resolution.text
+            state=httpx.get(base+f"/api/agent/tasks/{task['id']}/runtime",timeout=5).json()
+            assert not state['root']['slot_owned']
             assert httpx.post(base+f"/api/agent/tasks/{task['id']}/resume",timeout=20).status_code==200
             final=until(lambda:(lambda t:t if t['status'] not in {'queued','running'} else None)(tasks.get_task(task['id'])))
             assert questions.count_questions()==1
             calls=len((data/'collector-calls.txt').read_text().splitlines())
             assert calls==1, 'Committed source must not be fetched again'
-            report={'real_loopback_sse':True,'disconnect_keeps_execution':True,'killed_process_recovered':True,
+            report={'real_loopback_sse':True,'disconnect_keeps_execution':True,'killed_process_recovered':True,'unknown_write_requires_reconciliation':True,
                 'committed_questions_preserved':1,'collector_calls_after_explicit_resume':calls,
                 'router_summary_after_restart':summary,'final_status':final['status'],'final_result':final['result']}
             destination=Path('local-data/process-recovery-smoke.json')

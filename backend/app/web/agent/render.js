@@ -20,9 +20,16 @@
     const scope=task.status==='awaiting_approval'?`<p class="conversation-scope">${esc(plan.topic)} · ${Number(plan.limit)} 道 · ${esc((plan.sources||[]).map(pLabel).join('、'))}<br>${plan.require_source_answer?'仅有原帖答案':'允许 AI 补充并单独标识'} · ${plan.months?`近 ${Number(plan.months)} 个月`:'不限时间'} · ${plan.schedule==='once'?'本次执行':`定时执行 ${esc(plan.run_at)}`}</p>`:'';
     let actions=task.status==='awaiting_approval'?action('approve','确认执行',true)+action('modify','修改要求'):'';
     if(['running','queued'].includes(task.status))actions+=action('pause','暂停');
-    if(['paused','needs_attention','failed'].includes(task.status))actions+=action('resume','继续执行',true);
+    const check=task.action_state;
+    if(['paused','needs_attention','failed'].includes(task.status)){
+      if(check && !check.can_resume)actions+=action('runtime',check.reason_code==='RESOURCE_BUDGET_EXHAUSTED'?'调整 Token 与费用预算':check.reason_code?.endsWith('BUDGET_EXHAUSTED')?'设置追加额度':'查看阻挡原因',true);
+      else actions+=action('resume','继续执行',true);
+    }
     actions+=action('cancel','取消后续执行')+action('runtime','额度、来源与核对记录');
-    return `${scope}<div class="conversation-actions">${actions}</div><div data-execution-details="${id}"></div>`;
+    const reason=check && !check.can_resume?`<p class="conversation-warning" data-action-reason="${id}">${esc(check.message)}</p>`:'';
+    const budget=task.execution_budget;
+    const budgetText=task.status==='awaiting_approval' && budget?`<p class="conversation-scope">本计划最多 ${Number(budget.model_calls)} 次模型调用、${Number(budget.tool_calls)} 次工具调用；达到上限会停止，未使用部分不产生调用费用。缺答在准入后单独处理。${budget.budget_carried_forward?`当前已用 ${Number(budget.used_model_calls)} 次模型、${Number(budget.used_tool_calls)} 次工具调用；修改范围不会清零或追加额度。`:''}</p>`:'';
+    return `${scope}${budgetText}${reason}<div class="conversation-actions">${actions}</div><div data-execution-details="${id}"></div>`;
   }
   function summaryHtml(message,summary,questions) {
     const paragraphs=String(message.content || '').split(/\n\n+/), result=summary?.result || {};

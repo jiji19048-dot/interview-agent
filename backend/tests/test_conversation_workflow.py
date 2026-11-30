@@ -330,11 +330,11 @@ def test_fast_pause_resume_waits_for_old_run_then_dispatches_parent(tmp_path):
     repo.claim_task(task['id'])
     old=repo.start_run(task['id'],1)
     repo.set_task_status(task['id'],'paused')
-    repo.set_task_status(task['id'],'queued')
-    asyncio.run(client.app.state.agent_service.execute_approved_task(task['id']))
-    assert workflows(client,cid)[0]['status']=='waiting_execution'
+    from app.agent.task_actions import ActionBlocked
+    with pytest.raises(ActionBlocked):repo.set_task_status(task['id'],'queued')
     assert calls==[]
     repo.finish_run(old['id'],'interrupted',0,0)
+    repo.set_task_status(task['id'],'queued')
     asyncio.run(client.app.state.agent_executor.run_next())
     assert workflows(client,cid)[0]['status']=='completed'
     assert workflows(client,cid)[0]['outcome']['status']=='completed'

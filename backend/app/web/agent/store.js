@@ -8,6 +8,8 @@
       this.summaries = new Map((data.summaries || []).map(s => [String(s.message_id), s]));
       this.operations = new Map(); this.seen = new Set(); this.cursor = 0;
       for (const event of data.stream_events || []) this.reduce(event);
+      // Current server projections take precedence over historical stream snapshots.
+      for (const task of data.tasks || []) this.tasks.set(Number(task.id),task);
     }
     reduce(event) {
       if (!event.event_id || this.seen.has(event.event_id)) return false;

@@ -571,6 +571,13 @@ class AgentService:
                                       f"任务 {target['id']} 当前状态为 {target['status']}，不能执行此操作。",
                                       task=target, decision=decision, route_ms=route_ms)
         label = {"pause": "暂停", "resume": "恢复", "cancel": "取消"}[action]
+        if action=='resume' and self.executor is not None:
+            state=self.executor.actions.read_action_state(target['id'])
+            if not state['can_resume']:
+                response=self._simple_reply(conversation_id,content,'task_status',state['message'],
+                    task=target,decision=decision,route_ms=route_ms)
+                response['action_state']=state
+                return response
         return self._simple_reply(conversation_id, content, "task_control",
                                   f"准备{label}任务 {target['id']}（{target['plan']['topic']}）。请确认后执行。",
                                   task=target, action=action, decision=decision, route_ms=route_ms)

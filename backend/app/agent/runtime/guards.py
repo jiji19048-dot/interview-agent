@@ -25,6 +25,10 @@ class GuardError(RuntimeError):
 class BudgetExhausted(GuardError):
     code = 'BUDGET_EXHAUSTED'
 
+    def __init__(self,message,kind=None):
+        self.kind=kind
+        super().__init__(message)
+
 
 class PermissionDenied(GuardError):
     code = 'APPROVAL_SCOPE_MISMATCH'
@@ -192,7 +196,7 @@ class GuardStore:
         used, held = self._counts(db, root, kind)
         limit = self._root(db, root)[kind + '_limit']
         if limit is not None and used + held >= limit:
-            raise BudgetExhausted(f'{kind} call budget exhausted')
+            raise BudgetExhausted(f'{kind} call budget exhausted',kind=kind)
         reservation = Reservation(str(uuid4()), root, revision, kind, key, 'reserved')
         db.execute('INSERT INTO guard_reservations VALUES (?,?,?,?,?,?)',
                    tuple(asdict(reservation).values()))

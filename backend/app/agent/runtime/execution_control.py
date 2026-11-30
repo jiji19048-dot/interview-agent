@@ -41,6 +41,10 @@ class ExecutionControl:
                 reservation_id TEXT PRIMARY KEY, root TEXT NOT NULL, version INTEGER NOT NULL,
                 name TEXT NOT NULL, args_json TEXT NOT NULL, state TEXT NOT NULL)''')
             db.execute('CREATE TABLE IF NOT EXISTS root_budget_imports (root TEXT PRIMARY KEY)')
+            db.execute('''CREATE TABLE IF NOT EXISTS runtime_stop_receipts (
+                root TEXT NOT NULL,revision INTEGER NOT NULL,generation INTEGER NOT NULL,
+                run_id TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(root,revision,generation,run_id))''')
 
     @staticmethod
     def root_id(task_id):
@@ -193,7 +197,16 @@ class ExecutionControl:
                   'awaiting_approval':'waiting_approval'}.get(status, status)
         if mapped not in {'completed','partial','failed','cancelled','paused','waiting_approval'}:
             mapped = 'paused'
-        self.roots.transition(session.lease, mapped, reason=str(summary.get('reason') or status)[:300])
+        try:
+            self.roots.transition(session.lease, mapped, reason=str(summary.get('reason') or status)[:300])
+        except Exception as error:
+            from app.agent.runtime.root_state import LeaseLost
+            if not isinstance(error,LeaseLost):raise
+            root=self.roots.get_root(session.root['root_task_id'])
+            if not root or root['lease_generation']!=session.lease.generation:raise
+            # A user pause/cancel already revoked this exact lease. The caller
+            # still finishes its run; acknowledge_stopped performs the release.
+            if root['status'] not in {'paused','cancelled'}:raise
 
     def inspect(self, task_id):
         root_id = self.root_id(task_id)
@@ -204,6 +217,58 @@ class ExecutionControl:
             configured = db.execute('SELECT 1 FROM guard_roots WHERE root=?',(root_id,)).fetchone()
         return {'root': root, 'budget': self.guards.budget(root_id) if configured else None,
                 'events': self.roots.events(root_id)}
+
+    def abort_unissued(self,tasks,task,session):
+        """Only the preparing host may release a lease before creating its run."""
+        if any(r['id']==session.run_id for r in tasks.list_runs(task['id'])):
+            return False
+        self.finish(session,'paused',{'reason':'任务状态已变化，尚未派发操作'})
+        root_id=session.root['root_task_id']
+        with self.guards._transaction() as db:
+            root=self.roots._row(db,root_id)
+            if root['lease_generation']!=session.lease.generation or root['task_revision']!=task['version']:
+                return False
+            if root['lease_token'] or root['unknown_effects'] or self.roots._unsettled(db,root_id):
+                return False
+            db.execute('INSERT OR IGNORE INTO runtime_stop_receipts(root,revision,generation,run_id) VALUES (?,?,?,?)',
+                       (root_id,task['version'],session.lease.generation,session.run_id))
+            self.roots._event(db,root_id,'root.preparation_aborted',run_id=session.run_id)
+        return self.roots.release_quiescent_slot(root_id,expected_revision=task['version'],
+            expected_generation=session.lease.generation,drain_receipt=session.run_id)
+
+    def acknowledge_recovered_stop(self,tasks,task):
+        """After authoritative write reconciliation, attest only proven stopped owners."""
+        root_id=self.root_id(task['id']);root=self.roots.get_root(root_id)
+        if not root or root['task_revision']!=task['version']:return False
+        runs=tasks.list_runs(task['id'])
+        if not runs or any(r['status']=='running' for r in runs):return False
+        owner=root.get('lease_owner') or runs[-1]['id']
+        if not tasks.is_run_stopped(owner):return False
+        if root.get('lease_owner'):
+            root=self.roots.fence(root_id,expected_owner=owner,expected_revision=task['version'],
+                                  reason='宿主核对旧执行已结束且写入结果明确，释放安全停点')
+        generation=root['lease_generation']
+        with self.guards._transaction() as db:
+            current=self.roots._row(db,root_id)
+            if current['lease_generation']!=generation or current['lease_token'] or current['unknown_effects'] or self.roots._unsettled(db,root_id):return False
+            db.execute('INSERT OR IGNORE INTO runtime_stop_receipts(root,revision,generation,run_id) VALUES (?,?,?,?)',
+                       (root_id,task['version'],generation,owner))
+        return self.roots.release_quiescent_slot(root_id,expected_revision=task['version'],
+            expected_generation=generation,drain_receipt=owner)
+
+    def acknowledge_stopped(self,tasks,task,session,run_id):
+        runs=tasks.list_runs(task['id'])
+        if not any(r['id']==run_id and r['status'] not in {'running','queued'} for r in runs):return False
+        if any(r['status']=='running' for r in runs):return False
+        root_id=session.root['root_task_id']
+        with self.guards._transaction() as db:
+            root=self.roots._row(db,root_id)
+            if root['lease_generation']!=session.lease.generation or root['task_revision']!=task['version']:return False
+            if root['lease_token'] or root['unknown_effects'] or self.roots._unsettled(db,root_id):return False
+            db.execute('INSERT OR IGNORE INTO runtime_stop_receipts(root,revision,generation,run_id) VALUES (?,?,?,?)',
+                       (root_id,task['version'],session.lease.generation,run_id))
+        return self.roots.release_quiescent_slot(root_id,expected_revision=task['version'],
+            expected_generation=session.lease.generation,drain_receipt=run_id)
 
     def unknown_effects(self, task_id):
         """Return redacted domain-write effects that need authoritative reconciliation."""

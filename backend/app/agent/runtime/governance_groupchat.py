@@ -72,6 +72,9 @@ class GovernanceGroupChat:
                 root TEXT NOT NULL, revision INTEGER NOT NULL, group_key TEXT NOT NULL,
                 sequence INTEGER NOT NULL, speaker TEXT NOT NULL, phase TEXT NOT NULL,
                 PRIMARY KEY(root,revision,group_key,sequence))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS runtime_review_allowances (
+                root TEXT NOT NULL,revision INTEGER NOT NULL,source_key TEXT NOT NULL,candidate_id INTEGER NOT NULL,
+                PRIMARY KEY(root,revision,source_key,candidate_id))''')
             row=db.execute('SELECT state_json FROM runtime_governance_groups WHERE root=? AND revision=? AND group_key=?',
                            (self.root,self.revision,self.key)).fetchone()
         self.state=json.loads(row[0]) if row else {
@@ -129,6 +132,25 @@ class GovernanceGroupChat:
             assessment=gate.assess_record(state['candidate'],repo.quality_question_entries(),defer_model=True)
             state['reviews']=gate.review_calls
             state['payload']=assessment.pop('_model_payload',None)
+            policy=(self.runner.task_getter() or {}).get('execution_budget')
+            if state['payload'] and policy and self.mode=='publication':
+                candidate=state['candidate']
+                source=str(candidate.get('source_config_id') or f"{candidate['platform']}:{candidate['source_id']}")
+                with self.runner.control.guards._transaction() as db:
+                    used=db.execute('SELECT count(*) FROM runtime_review_allowances WHERE root=? AND revision=? AND source_key=?',
+                                    (self.root,self.revision,source)).fetchone()[0]
+                    existing=db.execute('SELECT 1 FROM runtime_review_allowances WHERE root=? AND revision=? AND source_key=? AND candidate_id=?',
+                                        (self.root,self.revision,source,state['candidate_id'])).fetchone()
+                    stage_used=db.execute("SELECT count(*) FROM runtime_group_roles WHERE root=? AND revision=? AND role LIKE 'e.%' AND status IN ('completed','failed','running')",(self.root,self.revision)).fetchone()[0]
+                    stage_limit=policy.get('stage_model_calls',{}).get('governance',policy['model_calls'])
+                    needed=1 if state.get('batch_strategy') else 2
+                    allowed=(existing or used<policy['source_review_calls']) and stage_used+needed<=stage_limit
+                    if allowed:db.execute('INSERT OR IGNORE INTO runtime_review_allowances VALUES (?,?,?,?)',
+                                          (self.root,self.revision,source,state['candidate_id']))
+                available=self.runner.control.guards.budget(self.root)['model_calls']['available']
+                if not allowed or available is not None and available<=2:
+                    assessment.update(verdict='review',confidence=0.0,reason='本来源审核额度已达上限或已预留后续步骤额度，候选保留待审核')
+                    state['payload']=None
             state['assessment']=assessment
             state['phase']='plan_model' if state['payload'] else 'finalize'
         elif phase=='plan_model':
@@ -154,8 +176,23 @@ class GovernanceGroupChat:
             if decision.suggest_edit=='generate_missing' and (payload.get('source_answer') or payload.get('answer_draft')):
                 raise RoleOutputError('原答案存在，不能按缺答生成')
             state['decision']=decision.model_dump()
-            state['phase']='edit' if decision.suggest_edit!='none' else 'finalize'
+            # An unadmitted question cannot trigger paid answer generation.
+            # Collection answer backfill is separate from quality admission.
+            original_answer=bool(payload.get('source_answer') or payload.get('answer_draft'))
+            admitted=(decision.verdict=='pass' and decision.confidence>=0.8 and
+                      (state.get('assessment') or {}).get('topic_relevance')!='unrelated')
+            permitted=((admitted and decision.suggest_edit=='format_only' and original_answer) or
+                       self.mode=='review' and (admitted or decision.suggest_edit=='format_only' and original_answer))
+            state['phase']='edit' if decision.suggest_edit!='none' and permitted else 'finalize'
         elif phase=='edit':
+            policy=(self.runner.task_getter() or {}).get('execution_budget')
+            if policy and self.mode=='publication':
+                with self.runner.control.guards._transaction() as db:
+                    used=db.execute("SELECT count(*) FROM runtime_group_roles WHERE root=? AND revision=? AND role LIKE 'e.%' AND status IN ('completed','failed','running')",(self.root,self.revision)).fetchone()[0]
+                if used>=policy.get('stage_model_calls',{}).get('governance',policy['model_calls']):
+                    state['decision']={**state['decision'],'verdict':'review','reason':'本轮修订额度已达上限，保留原答案待审核','duplicate_of':None}
+                    state['phase']='finalize'
+                    return
             decision=state['decision']
             proposal=await self.runner.run('e.edit_content.v1',
                 {**payload,'edit_mode':decision['suggest_edit'],'review_decision':decision},EditProposal,key=self.role_key(payload))

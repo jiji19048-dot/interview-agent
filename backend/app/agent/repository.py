@@ -12,6 +12,11 @@ from app.agent.conversation_repository import ConversationRepository, WORKFLOW_S
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS agent_resume_requests (
+  task_id INTEGER NOT NULL, request_id TEXT NOT NULL, version INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(task_id,request_id)
+);
 CREATE TABLE IF NOT EXISTS agent_approval_audit (
   approval_id TEXT PRIMARY KEY,
   task_id INTEGER NOT NULL,
@@ -134,7 +139,7 @@ CREATE TABLE IF NOT EXISTS agent_schedule_runs (
 
 TRANSITIONS = {
     "awaiting_approval": {"queued", "cancelled"},
-    "queued": {"running", "paused", "cancelled"},
+    "queued": {"running", "paused", "needs_attention", "cancelled"},
     "running": {"paused", "needs_attention", "completed", "failed", "cancelled"},
     "paused": {"queued", "cancelled", "awaiting_approval"},
     "needs_attention": {"queued", "cancelled", "awaiting_approval"},
@@ -169,6 +174,9 @@ class AgentRepository(ConversationRepository):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(SCHEMA + WORKFLOW_SCHEMA)
+            task_columns={r['name'] for r in connection.execute('PRAGMA table_info(agent_tasks)')}
+            if 'execution_budget_json' not in task_columns:
+                connection.execute('ALTER TABLE agent_tasks ADD COLUMN execution_budget_json TEXT')
             conversation_columns = {row["name"] for row in connection.execute("PRAGMA table_info(agent_conversations)")}
             if "title" not in conversation_columns:
                 connection.execute("ALTER TABLE agent_conversations ADD COLUMN title TEXT")
@@ -220,6 +228,7 @@ class AgentRepository(ConversationRepository):
         task = dict(row)
         task["plan"] = json.loads(task.pop("plan_json"))
         task["summary"] = json.loads(task.pop("summary_json")) if task["summary_json"] else None
+        task['execution_budget']=json.loads(task.pop('execution_budget_json') or 'null') if 'execution_budget_json' in task else None
         task["result"] = execution_result(task)
         return task
 
@@ -398,6 +407,9 @@ class AgentRepository(ConversationRepository):
                    VALUES (?, ?, ?)""",
                 (conversation_id, instruction, plan.model_dump_json()),
             )
+            from app.agent.runtime.budget_policy import recommend_budget
+            connection.execute('UPDATE agent_tasks SET execution_budget_json=? WHERE id=?',
+                               (json.dumps(recommend_budget(plan.model_dump())),cursor.lastrowid))
             if not earlier_task and (first is None or first["mode"] == "task"):
                 connection.execute(
                     "UPDATE agent_conversations SET title=? WHERE id=?",
@@ -436,6 +448,19 @@ class AgentRepository(ConversationRepository):
                    WHERE id=?""",
                 (instruction, plan.model_dump_json(), task_id),
             )
+            # Existing roots retain their ledger. Only the displayed new-scope
+            # recommendation changes; execution never recreates an old budget.
+            from app.agent.runtime.budget_policy import recommend_budget
+            from app.agent.runtime.execution_control import ExecutionControl
+            proposed=recommend_budget(plan.model_dump())
+            snapshot=ExecutionControl.read_snapshot(self.path.parent/'agent-runtime.sqlite',task_id)
+            if snapshot and snapshot.get('budget'):
+                ledger=snapshot['budget']
+                proposed.update(model_calls=ledger['model_calls']['limit'],tool_calls=ledger['tool_calls']['limit'],
+                    budget_carried_forward=True,used_model_calls=ledger['model_calls']['used'],
+                    used_tool_calls=ledger['tool_calls']['used'])
+            connection.execute('UPDATE agent_tasks SET execution_budget_json=? WHERE id=?',
+                                 (json.dumps(proposed),task_id))
             connection.execute("""UPDATE agent_workflows SET status='superseded',updated_at=CURRENT_TIMESTAMP
                                   WHERE task_id=? AND (status IN ('waiting_confirmation','confirming','execution_interrupted','waiting_execution','waiting_resume') OR (status='running' AND awaits_approval=1))""", (task_id,))
             result = self._task(connection.execute(
@@ -470,7 +495,9 @@ class AgentRepository(ConversationRepository):
                 (uuid4().hex, task_id, version))
             task = connection.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             busy = connection.execute("""SELECT 1 FROM agent_tasks WHERE conversation_id=? AND id<>?
-                AND status IN ('queued','running','paused','needs_attention') AND approved_version=version LIMIT 1""",
+                AND (status IN ('queued','running') OR EXISTS
+                     (SELECT 1 FROM agent_runs WHERE agent_runs.task_id=agent_tasks.id AND agent_runs.status='running'))
+                AND approved_version=version LIMIT 1""",
                 (task['conversation_id'],task_id)).fetchone()
             if busy:
                 connection.execute("UPDATE agent_tasks SET status='needs_attention',summary_json=? WHERE id=?",
@@ -514,7 +541,42 @@ class AgentRepository(ConversationRepository):
                 return None
             return self._task(connection.execute('SELECT * FROM agent_tasks WHERE id=?',(task_id,)).fetchone())
 
+    def request_resume(self,task_id,*,version=None,request_id=None):
+        """Idempotent user intent; never changes budgets or replays an old request."""
+        def replay(db):
+            row=db.execute('SELECT version FROM agent_resume_requests WHERE task_id=? AND request_id=?',
+                           (task_id,request_id)).fetchone() if request_id else None
+            if row:
+                current=self._task(db.execute('SELECT * FROM agent_tasks WHERE id=?',(task_id,)).fetchone())
+                if not current or row['version']!=version or current['version']!=version:
+                    raise ValueError('恢复请求版本已变化，请重新确认')
+                return current
+        with self._connect() as db:
+            previous=replay(db)
+            if previous:return previous,False
+        from app.agent.task_actions import TaskActionService
+        TaskActionService(self).require_resume(task_id)
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            previous=replay(db)
+            if previous:return previous,False
+            row=db.execute('SELECT * FROM agent_tasks WHERE id=?',(task_id,)).fetchone()
+            if row:self._require_live_conversation(db,row['conversation_id'])
+            if not row or version is not None and row['version']!=version:
+                raise ValueError('任务版本已变化，请重新确认')
+            if 'queued' not in TRANSITIONS.get(row['status'],set()):
+                raise ValueError('任务状态已变化，请重新读取')
+            db.execute("UPDATE agent_tasks SET status='queued',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?",(task_id,row['status']))
+            if request_id:db.execute('INSERT INTO agent_resume_requests(task_id,request_id,version) VALUES (?,?,?)',
+                                     (task_id,request_id,row['version']))
+            result=self._task(db.execute('SELECT * FROM agent_tasks WHERE id=?',(task_id,)).fetchone())
+        self._sync_runtime_control(result)
+        return result,True
+
     def set_task_status(self, task_id: int, status: str, summary: dict | None = None) -> dict:
+        if status=='queued':
+            from app.agent.task_actions import TaskActionService
+            TaskActionService(self).require_resume(task_id)
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
@@ -566,7 +628,7 @@ class AgentRepository(ConversationRepository):
                 (cutoff,),
             ).rowcount
 
-    def start_run(self, task_id: int, plan_version: int) -> dict:
+    def start_run(self, task_id: int, plan_version: int, *, run_id: str | None = None) -> dict:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             task = connection.execute(
@@ -577,7 +639,7 @@ class AgentRepository(ConversationRepository):
                 raise ValueError("Only a claimed task can start a run")
             if connection.execute("SELECT 1 FROM agent_runs WHERE task_id=? AND status='running'", (task_id,)).fetchone():
                 raise ValueError("Task already has an active run")
-            run_id = uuid4().hex
+            run_id = run_id or uuid4().hex
             connection.execute(
                 "INSERT INTO agent_runs (id, task_id, plan_version) VALUES (?, ?, ?)",
                 (run_id, task_id, plan_version),
@@ -602,6 +664,17 @@ class AgentRepository(ConversationRepository):
             return [dict(row) for row in connection.execute(
                 "SELECT * FROM agent_runs WHERE task_id=? ORDER BY rowid", (task_id,),
             )]
+
+    def is_run_stopped(self,run_id):
+        """An interrupted record alone is not proof that its producer exited."""
+        with self._connect() as db:
+            run=db.execute('SELECT status,finished_at FROM agent_runs WHERE id=?',(run_id,)).fetchone()
+            if not run or not run['finished_at'] or run['status'] in {'running','queued'}:return False
+            if run['status']!='interrupted':return True
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_stream_operations'").fetchone():return False
+            owners=db.execute('SELECT owner_pid FROM agent_stream_operations WHERE run_id=?',(run_id,)).fetchall()
+        from app.agent.event_store import _process_alive
+        return bool(owners) and all(row['owner_pid'] and not _process_alive(row['owner_pid']) for row in owners)
 
     def is_run_active(self, run_id: str) -> bool:
         with self._connect() as connection:

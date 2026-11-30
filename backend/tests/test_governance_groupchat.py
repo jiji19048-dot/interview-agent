@@ -44,9 +44,9 @@ def setup(tmp_path,model=None,model_limit=10):
     return repo,pub,runner,relay,task
 
 
-def candidate(repo,text,source='one'):
+def candidate(repo,text,source='one',context='Redis'):
     return repo.add_candidate(SourcePost(platform='web',source_id=source,body_text=text,
-        fetched_at=datetime.now(timezone.utc)),text,source_context='Redis',source_answer='来源中的原始答案。')
+        fetched_at=datetime.now(timezone.utc)),text,source_context=context,source_answer='来源中的原始答案。')
 
 
 def test_e_selector_rejects_cross_group_speaker():
@@ -83,6 +83,27 @@ def test_uncertain_candidate_runs_e_roles_and_keeps_source_answer(tmp_path):
     assert repo.get_candidate(cid)['source_answer']=='来源中的原始答案。'
     assert repo.get_candidate(cid)['status']=='pending'
     assert GovernanceGroup(runner).proposals()[0]['proposal']['answer']=='整理后的答案。'
+
+
+def test_pending_review_cannot_trigger_answer_generation(tmp_path):
+    class Pending(Model):
+        async def answer_messages_stream(self,messages,*,max_output_tokens):
+            text=messages[0]['content']
+            if '当前角色：e.plan_governance.v1' in text:
+                self.calls.append('planner');value={'action':'review','reason':'判断相关性'}
+            elif '当前角色：e.review_quality.v1' in text:
+                self.calls.append('reviewer');value={'verdict':'review','confidence':0.6,
+                    'reason':'相关性还不明确','duplicate_of':None,'suggest_edit':'generate_missing'}
+            else:
+                self.calls.append('editor');value={'edit_mode':'generate_missing','answer':'未经准入的补答','reason':'补答'}
+            yield json.dumps(value,ensure_ascii=False)
+    model=Pending();repo,_,runner,relay,_=setup(tmp_path,model)
+    cid=candidate(repo,'如何避免惊群效应？')
+    with repo._connect() as db:db.execute('UPDATE candidates SET source_answer=NULL WHERE id=?',(cid,))
+    with group_scope(runner):result=relay.publish([cid],'Redis')
+    assert result['published']==0
+    assert model.calls==['planner','reviewer']
+    assert repo.get_candidate(cid)['status']=='pending'
 
 
 def test_one_bounded_batch_uses_one_planner_and_individual_reviews(tmp_path):
@@ -199,3 +220,45 @@ def test_cancel_during_missing_answer_keeps_published_question_but_no_late_answe
     assert row['answer_draft'] is None
     assert repo.get_question(row['question_id'])['answer'] is None
     assert repo.get_candidate(later)['status']=='pending'
+
+
+@pytest.mark.parametrize('verdict,confidence',[('reject',0.95),('review',0.9),('pass',0.5)])
+def test_unadmitted_decisions_never_call_editor(tmp_path,verdict,confidence):
+    class Unadmitted(Model):
+        async def answer_messages_stream(self,messages,*,max_output_tokens):
+            if '当前角色：e.plan_governance.v1' in messages[0]['content']:
+                self.calls.append('planner');value={'action':'review','reason':'复核'}
+            elif '当前角色：e.review_quality.v1' in messages[0]['content']:
+                self.calls.append('reviewer');value={'verdict':verdict,'confidence':confidence,'reason':'未准入',
+                    'duplicate_of':None,'suggest_edit':'format_only'}
+            else:pytest.fail('unadmitted candidate reached editor')
+            yield json.dumps(value,ensure_ascii=False)
+    model=Unadmitted();repo,_,runner,relay,_=setup(tmp_path,model)
+    cid=candidate(repo,'如何避免惊群效应？')
+    with group_scope(runner):relay.publish([cid],'Redis')
+    assert model.calls==['planner','reviewer']
+    assert repo.count_questions()==0
+
+
+def test_twenty_mixed_candidates_are_filtered_without_paid_edits(tmp_path):
+    from app.agent.runtime.budget_policy import recommend_budget
+    model=Model(edit=True);repo,_,runner,relay,task=setup(tmp_path,model,model_limit=44)
+    task['execution_budget']=recommend_budget({'limit':20})
+    irrelevant=['大模型是怎么训练出来的？','Function Call 是怎么训练的？','A2A 了解吗？']
+    ids=[candidate(repo,irrelevant[i%3],source=str(i),context='FastAPI') for i in range(15)]
+    relevant=['FastAPI 是什么？','ASGI 协议如何支持异步？','Pydantic 模型怎么校验数据？','依赖注入有什么作用？','Uvicorn 是什么？']
+    for i,text in enumerate(relevant):ids.append(candidate(repo,text,source='valid'+str(i),context='FastAPI'))
+    with group_scope(runner):result=relay.publish(ids,'FastAPI')
+    assert len(ids)==20 and model.calls==[]
+    assert result['published']==5 and repo.count_questions()==5
+
+
+def test_source_soft_allowance_keeps_uncertain_candidates_pending(tmp_path):
+    model=Model();repo,_,runner,relay,task=setup(tmp_path,model,model_limit=12)
+    from app.agent.runtime.budget_policy import recommend_budget
+    task['execution_budget']=recommend_budget({'limit':1})
+    ids=[candidate(repo,f'如何避免惊群现象{i}？',source='same') for i in range(5)]
+    with group_scope(runner):relay.publish(ids,'Redis')
+    assert model.calls.count('reviewer')<=3
+    assert any(repo.get_candidate(cid)['status']=='pending' for cid in ids)
+    assert runner.control.guards.budget(runner.session.root['root_task_id'])['model_calls']['used']<12

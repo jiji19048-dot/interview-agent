@@ -37,6 +37,12 @@ class ProposalDecision(BaseModel):
 def control_router(tasks, executor):
     router = APIRouter(prefix='/api/agent/tasks')
 
+    @router.get('/{task_id}/actions')
+    def actions(task_id: int):
+        get_task(task_id)
+        from app.agent.task_actions import TaskActionService
+        return TaskActionService(tasks).read_action_state(task_id)
+
     def get_task(task_id):
         task = tasks.get_task(task_id)
         if task is None:
@@ -51,6 +57,8 @@ def control_router(tasks, executor):
         info = ExecutionControl.read_snapshot(path, task_id)
         result = info or {'root': None, 'budget': None, 'events': []}
         result['legacy_task_status'] = task['status']
+        from app.agent.task_actions import TaskActionService
+        result['action_state']=TaskActionService(tasks).read_action_state(task_id)
         result.setdefault('handoffs', [])
         from app.agent.runtime.governance_proposals import GovernanceProposalService
         root_id = (result.get('root') or {}).get('root_task_id') or f'legacy-task:{task_id}'
@@ -137,6 +145,7 @@ def control_router(tasks, executor):
             raise HTTPException(409, str(exc)) from exc
         if not result.get('complete'):
             raise HTTPException(409, '写入结果仍无法确认，保持待核对状态；未发起新工具调用')
+        executor.execution_control.acknowledge_recovered_stop(tasks,task)
         return result
 
     @router.get('/{task_id}/edit-proposals')

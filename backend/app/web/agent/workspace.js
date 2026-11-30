@@ -1,14 +1,26 @@
 (function(root) {
   'use strict';
   const store=new root.InterviewAgentStore.ConversationStore(), api=root.InterviewAgentAPI;
-  const previews=new Map(), runtimes=new Map(), eventCache=new Map();let conversations=[], pending=null, polling=null, epoch=0, streamAbort=null, busy=false, initialized=false;
+  const previews=new Map(), runtimes=new Map(), eventCache=new Map(), budgetRequests=new Map();let conversations=[], pending=null, polling=null, epoch=0, streamAbort=null, busy=false, initialized=false;
   const esc=escapeHtml;
   function render() {
     const box=$('agent-messages'),follow=box.scrollHeight-box.scrollTop-box.clientHeight<110;
     const opened=new Set([...box.querySelectorAll('details[open][data-process-id]')].map(n=>n.dataset.processId));
+    const drafts=[...box.querySelectorAll('form[data-budget-form],form[data-resource-form]')].map(form=>({
+      kind:form.dataset.budgetForm?'budgetForm':'resourceForm',id:form.dataset.budgetForm || form.dataset.resourceForm,
+      version:form.dataset.version,fields:[...form.elements].filter(e=>e.name).map(e=>[e.name,e.value]),
+      focused:form.contains(document.activeElement)?document.activeElement.name:null
+    }));
     box.innerHTML=root.InterviewAgentRender.renderMessages(store,previews,pending);
     for(const node of box.querySelectorAll('[data-process-id]'))if(opened.has(node.dataset.processId))node.open=true;
     for(const [id,html] of runtimes){const slot=box.querySelector(`[data-execution-details="${id}"]`);if(slot)slot.innerHTML=html;}
+    for(const draft of drafts){
+      const form=[...box.querySelectorAll('form[data-budget-form],form[data-resource-form]')].find(f=>f.dataset[draft.kind]===draft.id && f.dataset.version===draft.version);
+      if(!form)continue;
+      for(const [name,value] of draft.fields)if(form.elements.namedItem(name)?.tagName==='INPUT' || form.elements.namedItem(name)?.tagName==='SELECT')form.elements.namedItem(name).value=value;
+      if(draft.focused)form.elements.namedItem(draft.focused)?.focus({preventScroll:true});
+      if(budgetRequests.get(Number(draft.id))?.busy)for(const button of form.querySelectorAll('button[type="submit"]'))button.disabled=true;
+    }
     if(follow)box.scrollTop=box.scrollHeight;
     else $('agent-new-messages').hidden=false;
   }
@@ -86,8 +98,13 @@
     try {
       if(name==='approve'){await consume(`/api/agent/tasks/${task.id}/approve/stream`,{version:task.version});return;}
       if(name==='runtime'){await showRuntime(task);return;}
+      if(name==='resume'){
+        const check=await request(`/api/agent/tasks/${task.id}/actions`);
+        if(!check.can_resume){toast(check.message);await showRuntime(task);return;}
+      }
       if(name==='cancel' && !window.confirm('取消后续执行？已入库题目和成果会保留。'))return;
-      await request(`/api/agent/tasks/${task.id}/${name}`,{method:'POST'});
+      if(name==='resume')await api.json(`/api/agent/tasks/${task.id}/resume`,{version:task.version,request_id:api.uuid()});
+      else await request(`/api/agent/tasks/${task.id}/${name}`,{method:'POST'});
       if(['cancel','pause'].includes(name))$('agent-connection-state').textContent='正在停止后续步骤，等待在途操作安全返回…';
       await refresh();
     }catch(error){toast(error.message);}finally{if(button.isConnected)button.disabled=false;}
@@ -96,9 +113,12 @@
     const runtime=await request(`/api/agent/tasks/${task.id}/runtime`),budget=runtime.budget;
     const unknown=runtime.unknown_effects || [],resources=runtime.resources;
     const paused=['paused','needs_attention','failed'].includes(task.status);
-    let html=`<details class="conversation-runtime" open><summary>执行额度与核对记录</summary><p>工具调用 ${Number(budget?.tool_calls?.used || 0)} / ${budget?.tool_calls?.limit ?? '未设置'} · 模型调用 ${Number(budget?.model_calls?.used || 0)} / ${budget?.model_calls?.limit ?? '未设置'}</p>${paused?`<form data-budget-form="${task.id}"><label>追加工具调用<input name="tool_calls" type="number" min="0" max="100" value="0" required></label><label>追加模型调用<input name="model_calls" type="number" min="0" max="100" value="5" required></label><button class="secondary" type="submit">确认追加额度</button><small>追加后仍保持暂停，请再点击继续执行。</small></form>`:''}`;
+    const check=runtime.action_state;
+    let html=`<details class="conversation-runtime" open><summary>执行额度与核对记录</summary><p>工具调用 ${Number(budget?.tool_calls?.used || 0)} / ${budget?.tool_calls?.limit ?? '未设置'} · 模型调用 ${Number(budget?.model_calls?.used || 0)} / ${budget?.model_calls?.limit ?? '未设置'}</p>${paused && check?.reason_code!=='RESOURCE_BUDGET_EXHAUSTED'?`<form data-budget-form="${task.id}" data-version="${task.version}"><label>追加工具调用<input name="tool_calls" type="number" min="0" max="100" value="0" required></label><label>追加模型调用<input name="model_calls" type="number" min="0" max="100" value="5" required></label><button class="secondary" type="submit">仅保存额度</button><button class="primary" type="submit" name="continue" value="yes">确认追加并继续</button><small>调用会产生模型费用；仅保存不会开始执行。</small></form>`:''}`;
+    if(check && !check.can_resume)html+=`<p class="conversation-warning">${esc(check.message)}</p>`;
+    if(check?.blocking_task?.id)html+=`<button class="conversation-link" data-execution-action="runtime" data-task-id="${Number(check.blocking_task.id)}">查看阻挡任务：${esc(check.blocking_task.title)}</button>`;
     html+=`<p>输入 Token ${Number(resources?.input_tokens?.used || 0)} · 输出 Token ${Number(resources?.output_tokens?.used || 0)} · ${resources?.cost?.currency?`费用估算 ${Number(resources.cost.used || 0)/1000000} ${esc(resources.cost.currency)}`:'尚未设置费率，不计算费用'}</p>`;
-    if(paused || task.status==='queued')html+=`<details><summary>Token 总上限与费用估算设置</summary><form data-resource-form="${task.id}"><label>输入 Token 总上限<input name="input_limit" type="number" min="0" value="${resources?.input_tokens?.limit ?? ''}" placeholder="保留当前"></label><label>输出 Token 总上限<input name="output_limit" type="number" min="0" value="${resources?.output_tokens?.limit ?? ''}" placeholder="保留当前"></label><label>费用总上限<input name="cost_limit" type="number" min="0" step="0.000001" placeholder="保留当前"></label>${!resources?.requests?`<label>币种<select name="currency"><option>CNY</option><option>USD</option></select></label><label>每百万输入 Token 价格<input name="input_rate" type="number" min="0" step="0.000001"></label><label>每百万输出 Token 价格<input name="output_rate" type="number" min="0" step="0.000001"></label>`:''}<button class="secondary" type="submit">保存预算，不自动执行</button></form></details>`;
+    if(paused || task.status==='queued')html+=`<details ${check?.reason_code==='RESOURCE_BUDGET_EXHAUSTED'?'open':''}><summary>Token 总上限与费用估算设置</summary><form data-resource-form="${task.id}" data-version="${task.version}"><label>输入 Token 总上限<input name="input_limit" type="number" min="0" value="${resources?.input_tokens?.limit ?? ''}" placeholder="保留当前"></label><label>输出 Token 总上限<input name="output_limit" type="number" min="0" value="${resources?.output_tokens?.limit ?? ''}" placeholder="保留当前"></label><label>费用总上限<input name="cost_limit" type="number" min="0" step="0.000001" placeholder="保留当前"></label>${!resources?.requests?`<label>币种<select name="currency"><option>CNY</option><option>USD</option></select></label><label>每百万输入 Token 价格<input name="input_rate" type="number" min="0" step="0.000001"></label><label>每百万输出 Token 价格<input name="output_rate" type="number" min="0" step="0.000001"></label>`:''}<button class="secondary" type="submit">保存预算，不自动执行</button></form></details>`;
     if(unknown.length)html+=`<p class="conversation-warning">${unknown.length} 项写入结果待核对，未重新执行。</p>${unknown.map(e=>`<p>${esc(e.name || e.operation_key || '未知写入')} · ${esc(e.state)} ${e.kind==='legacy_source'?`<button class="conversation-link" data-reconcile="${esc(e.reservation_id)}" data-task-id="${task.id}">核对结果</button>`:'需由对应服务核对'}</p>`).join('')}`;
     if(runtime.handoffs?.length)html+=`<details><summary>来源治理接力</summary>${runtime.handoffs.map(h=>`<p>C → Router → E · ${esc(h.result?.summary || h.status)}</p>`).join('')}</details>`;
     const proposals=runtime.governance_proposals || [];
@@ -162,13 +182,22 @@
     });
     $('agent-messages').addEventListener('submit',async event=>{
       const form=event.target;event.preventDefault();const id=Number(form.dataset.budgetForm || form.dataset.resourceForm),task=store.tasks.get(id);if(!task)return;
-      const button=form.querySelector('button[type="submit"]');button.disabled=true;
-      const data={version:task.version,request_id:form.dataset.requestId || (form.dataset.requestId=api.uuid())};
+      if(budgetRequests.get(id)?.busy)return;
+      const button=event.submitter || form.querySelector('button[type="submit"]');for(const b of form.querySelectorAll('button[type="submit"]'))b.disabled=true;
+      const intent=budgetRequests.get(id) || {requestId:api.uuid(),resumeId:api.uuid(),saved:false};
+      intent.busy=true;budgetRequests.set(id,intent);
+      const data={version:task.version,request_id:intent.requestId};
       try {
-        if(form.dataset.budgetForm){data.tool_calls=Number(form.elements.tool_calls.value);data.model_calls=Number(form.elements.model_calls.value);await api.json(`/api/agent/tasks/${id}/budget`,data);}
+        if(form.dataset.budgetForm){data.tool_calls=Number(form.elements.tool_calls.value);data.model_calls=Number(form.elements.model_calls.value);if(!intent.saved){await api.json(`/api/agent/tasks/${id}/budget`,data);intent.saved=true;}}
         else {for(const key of ['input_limit','output_limit','cost_limit','input_rate','output_rate'])if(form.elements[key]?.value!==' '&&form.elements[key]?.value){data[key]=Number(form.elements[key].value)*(key==='input_limit'||key==='output_limit'?1:1000000);}if('input_rate'in data||'output_rate'in data)data.currency=form.elements.currency.value;await api.json(`/api/agent/tasks/${id}/resources`,data);}
-        toast('预算已保存，未自动恢复执行。');await showRuntime(task);
-      }catch(error){toast(error.message);button.disabled=false;}
+        if(form.dataset.budgetForm && button.name==='continue'){
+          const check=await request(`/api/agent/tasks/${id}/actions`);
+          if(check.can_resume){await api.json(`/api/agent/tasks/${id}/resume`,{version:task.version,request_id:intent.resumeId});toast('额度已保存，任务已提交执行。');await refresh();}
+          else{toast('额度已保存。'+check.message);await showRuntime(task);}
+        }else{toast('预算已保存，未自动恢复执行。');await showRuntime(task);}
+        budgetRequests.delete(id);
+      }catch(error){toast((intent.saved?'额度已保存，未重复追加。':'')+error.message);for(const b of form.querySelectorAll('button[type="submit"]'))b.disabled=false;}
+      finally{intent.busy=false;}
     });
     $('agent-advanced').addEventListener('click',async event=>{const b=event.target.closest('button');if(!b)return;try{if(b.dataset.useTemplate){if(!state.agentConversationId)await create();await api.json(`/api/agent/templates/${b.dataset.useTemplate}/use`,{conversation_id:state.agentConversationId});await refresh();}if(b.dataset.scheduleStop){await api.json(`/api/agent/schedules/${b.dataset.scheduleStop}`,{enabled:false},'PATCH');await advanced();}}catch(error){toast(error.message);}});
   }

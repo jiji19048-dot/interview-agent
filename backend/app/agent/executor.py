@@ -131,6 +131,8 @@ class TaskExecutor:
         self.source_service = source_service
         self.search = search or WebSearch()
         self.max_calls = max(1, min(max_calls, 5))
+        from app.agent.task_actions import TaskActionService
+        self.actions=TaskActionService(tasks)
         self.heartbeat_seconds = max(0.01, min(heartbeat_seconds, 60))
         self.model_getter = model_getter or (lambda: model)
         self.workflow_dispatcher = None
@@ -372,13 +374,21 @@ class TaskExecutor:
         if self.workflow_dispatcher is not None:
             task_id = self.tasks.next_dispatch_task()
             return await self.workflow_dispatcher(task_id) if task_id is not None else None
-        task = self.tasks.claim_next_task()
-        if task is None:
-            return None
-        return await self.run_claimed(task)
+        for pending in reversed(self.tasks.list_tasks(limit=1000)):
+            if pending['status']=='queued':
+                return await self.run_task(pending['id'])
+        return None
 
     async def run_task(self, task_id: int, *, expected_version: int | None = None,
                        event_sink=None) -> dict | None:
+        pending=self.tasks.get_task(task_id)
+        if pending and pending['status']=='queued':
+            state=self.actions.read_action_state(task_id)
+            if not state['can_resume']:
+                summary={**(pending.get('summary') or {}),'control_error':state['reason_code'],
+                         'reason':state['message']}
+                waiting=self.tasks.set_task_status(task_id,'needs_attention',summary)
+                return {**waiting,'action_state':state}
         task = self.tasks.claim_task(task_id,expected_version)
         if task is None:
             return self.tasks.get_task(task_id)
@@ -390,12 +400,41 @@ class TaskExecutor:
         with model_configuration_snapshot(self.tasks.path.parent), (use_event_sink(event_sink) if event_sink is not None else nullcontext()):
             result = await self._run_claimed(task, event_sink=event_sink)
             await RouterSummary(self.tasks,self.questions).summarize(task['id'])
-            return self.tasks.get_task(task['id']) or result
+            current=self.tasks.get_task(task['id']) or result
+            return {**current,'action_state':self.actions.read_action_state(task['id'])}
+
+    def _prepare_execution_session(self,task,run_id):
+        history = self.tasks.list_events(task['id'])
+        runs_with_start = {event['run_id'] for event in history if event['kind'] == 'tool_start'}
+        history_ids = [event['id'] for event in history if event['kind'] == 'tool_start' or
+            event['kind'] in {'tool','tool_error'} and event['run_id'] not in runs_with_start]
+        engine=collection_engine(self.tasks,task,self.collection_engine_name)
+        if engine != 'autogen_groupchat':
+            raise LegacyExecutionBlocked('历史执行不再读取旧图检查点，请核对成果并确认剩余目标后新建计划。')
+        session = self.execution_control.begin(task, run_id, tool_limit=self.max_calls,
+            model_limit=(task.get('execution_budget') or {}).get('model_calls',20),
+            runtime_kind=engine,
+            inactive_owner=self.tasks.is_run_stopped, historical_calls=history_ids,
+            group='D' if knowledge_discovery_request(task.get('instruction', '')) else 'C',
+            reconciler=lambda effect: reconcile_source_call(self.tasks, self.questions,
+                {**task, 'version': effect['version']}, effect['name'], json.loads(effect['args_json'])))
+        return session
 
     async def _run_claimed(self, task: dict, *, event_sink=None) -> dict:
+        from uuid import uuid4
+        run_id=uuid4().hex
+        drained=True
         try:
-            run = self.tasks.start_run(task["id"], task["version"])
+            session=self._prepare_execution_session(task,run_id)
+        except (RootStateError,GuardError) as error:
+            summary={**(task.get('summary') or {}),'control_error':error.code,
+                     'reason':'当前会话执行权限已变化，请查看阻挡原因后继续。'}
+            if isinstance(error,LegacyExecutionBlocked):summary['reason']='历史执行需先核对成果，再新建并确认剩余目标。'
+            return self.tasks.set_task_status(task['id'],'needs_attention',summary)
+        try:
+            run = self.tasks.start_run(task["id"], task["version"],run_id=run_id)
         except ValueError:
+            self.execution_control.abort_unissued(self.tasks,task,session)
             current = self.tasks.get_task(task["id"])
             if current:
                 return current
@@ -413,26 +452,6 @@ class TaskExecutor:
         try:
             with (use_event_sink(event_sink) if event_sink is not None else nullcontext()):
                 with capture_model_usage(record_usage):
-                    try:
-                        history = self.tasks.list_events(task['id'])
-                        runs_with_start = {event['run_id'] for event in history if event['kind'] == 'tool_start'}
-                        history_ids = [event['id'] for event in history if event['kind'] == 'tool_start' or
-                            event['kind'] in {'tool','tool_error'} and event['run_id'] not in runs_with_start]
-                        engine=collection_engine(self.tasks,task,self.collection_engine_name)
-                        if engine != 'autogen_groupchat':
-                            raise LegacyExecutionBlocked('历史执行不再读取旧图检查点，请核对成果并确认剩余目标后新建计划。')
-                        session = self.execution_control.begin(task, run['id'], tool_limit=self.max_calls,
-                            runtime_kind=engine,
-                            inactive_owner=lambda owner: not self.tasks.is_run_active(owner), historical_calls=history_ids,
-                            group='D' if knowledge_discovery_request(task.get('instruction', '')) else 'C',
-                            reconciler=lambda effect: reconcile_source_call(self.tasks, self.questions,
-                                {**task, 'version': effect['version']}, effect['name'], json.loads(effect['args_json'])))
-                    except (RootStateError, GuardError) as error:
-                        return self.tasks.finish_task_run(task['id'], run['id'], task['version'], 'needs_attention',
-                            {'new_questions': getattr(error, 'saved_questions', 0),
-                             'tool_calls': getattr(error, 'used_tools', 0),
-                            'reason': ('历史执行已停止兼容运行；请核对已有成果后，新建并确认剩余目标，系统不会自动重抓。' if isinstance(error,LegacyExecutionBlocked) else '当前会话的执行名额不可用或任务待核对，请确认后再继续。'),
-                             'control_error': error.code})
                     token = _root_session.set(session)
                     try:
                         self.tasks.record_event(task['id'], 'root_bound',
@@ -458,7 +477,9 @@ class TaskExecutor:
                             self._committed_summary(task, {'new_questions': accepted, 'tool_calls': self.execution_control.guards.budget(
                                 session.root['root_task_id'])['tool_calls']['used'],
                              'control_error': getattr(control_error, 'code', 'WRITE_RECONCILIATION_REQUIRED'),
-                             'reason': ('根任务调用预算已耗尽，请明确追加后恢复。' if isinstance(control_error,BudgetExhausted)
+                             'budget_kind': getattr(control_error,'kind',None),
+                             'required_resources':getattr(control_error,'required_resources',None),
+                             'reason': (str(control_error) if isinstance(control_error,BudgetExhausted)
                                         else '治理批次仍有未确认的写入结果，已保留候选；请先核对后继续。')}))
                     finally:
                         current = self.tasks.get_task(task['id'])
@@ -468,6 +489,9 @@ class TaskExecutor:
                             # A newer revision/control may already have invalidated this lease.
                             pass
                         _root_session.reset(token)
+        except (asyncio.CancelledError,GeneratorExit):
+            drained=False
+            raise
         finally:
             events = [event for event in self.tasks.list_events(task["id"])
                       if event["run_id"] == run["id"]]
@@ -484,6 +508,8 @@ class TaskExecutor:
                 prompt_tokens=usage["prompt_tokens"] if usage["reported"] else None,
                 completion_tokens=usage["completion_tokens"] if usage["reported"] else None,
             )
+            if session is not None and drained:
+                self.execution_control.acknowledge_stopped(self.tasks,task,session,run['id'])
 
     def _committed_summary(self, task, summary):
         facts = self.questions.publication_summary(task['id'], task['version'])

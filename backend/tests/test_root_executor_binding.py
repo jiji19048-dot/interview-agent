@@ -66,7 +66,7 @@ def test_cancelling_idle_paused_task_releases_runtime_slot(tmp_path):
     repo, questions, first = setup(tmp_path)
     executor = TaskExecutor(repo, questions, None, search=lambda _: [])
     session = executor.execution_control.begin(first, 'owner', tool_limit=5)
-    executor.execution_control.finish(session, 'paused', {})
+    assert executor.execution_control.abort_unissued(repo,first,session)
     repo.set_task_status(first['id'], 'cancelled')
     assert executor.execution_control.inspect(first['id'])['root']['slot_owned'] is False
     second = repo.create_task(first['conversation_id'], '搜 Redis 面试题',

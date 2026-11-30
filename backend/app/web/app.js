@@ -48,7 +48,7 @@ async function request(url, options = {}) {
   let data;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
-    const error = new Error(data?.detail || `请求失败 (${response.status})`);
+    const error = new Error(data?.detail?.message || (typeof data?.detail==='string' ? data.detail : `请求失败 (${response.status})`));
     error.status = response.status;
     throw error;
   }

@@ -279,7 +279,12 @@ class RootStore:
             row = self._row(db, root_id)
             if row['task_revision'] != expected_revision:
                 raise RootStateError('Task revision is no longer current')
-            return self._transition(db, row, status, reason, unknown_effects)
+            result=self._transition(db, row, status, reason, unknown_effects)
+            # Cancellation revokes authority immediately, but an already issued
+            # external operation still owns the slot until its producer drains.
+            if row['slot_owned'] and not result['slot_owned']:
+                result=self._view(self._update(db,self._row(db,root_id),slot_owned=1))
+            return result
 
     def fence(self, root_id: str, *, expected_owner: str, expected_revision: int,
               reason: str) -> dict:
@@ -326,3 +331,17 @@ class RootStore:
             self._row(db, root_id)
             return [dict(row, data=json.loads(row['data'])) for row in db.execute(
                 'SELECT * FROM runtime_root_events WHERE root_task_id=? ORDER BY sequence', (root_id,))]
+
+    def release_quiescent_slot(self, root_id, *, expected_revision, expected_generation, drain_receipt):
+        with self._transaction() as db:
+            row=self._row(db,root_id)
+            if row['task_revision']!=expected_revision or row['lease_generation']!=expected_generation:
+                raise LeaseLost('停点凭据已过期，不能释放新的执行名额')
+            receipt=db.execute('SELECT 1 FROM runtime_stop_receipts WHERE root=? AND revision=? AND generation=? AND run_id=?',
+                               (root_id,expected_revision,expected_generation,drain_receipt)).fetchone()
+            if not receipt or row['lease_token'] or row['status'] not in WAITING|TERMINAL or row['unknown_effects'] or self._unsettled(db,root_id):
+                return False
+            if row['slot_owned']:
+                self._update(db,row,slot_owned=0)
+                self._event(db,root_id,'root.slot_released',run_id=drain_receipt,generation=expected_generation)
+            return True

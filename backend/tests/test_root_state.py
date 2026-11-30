@@ -197,7 +197,7 @@ def test_trusted_control_fences_running_worker_and_rejects_stale_revision(store)
     with pytest.raises(LeaseLost):
         store.assert_lease(lease)
     cancelled = store.control('task', 'cancelled', expected_revision=1)
-    assert not cancelled['slot_owned']
+    assert cancelled['slot_owned']  # The producer has not acknowledged stopping.
 
 
 def test_tool_cost_unknown_does_not_imply_unknown_domain_effects(store):
@@ -209,7 +209,8 @@ def test_tool_cost_unknown_does_not_imply_unknown_domain_effects(store):
     guards.dispatch(reservation.reservation_id)
     guards.hold_unknown(reservation.reservation_id)
     cancelled = store.control('task', 'cancelled', expected_revision=1, unknown_effects=False)
-    assert not cancelled['unknown_effects'] and not cancelled['slot_owned']
+    assert not cancelled['unknown_effects']
+    assert cancelled['slot_owned']  # Cost uncertainty is separate from producer drain.
 
 
 def test_missing_root_returns_none(store):

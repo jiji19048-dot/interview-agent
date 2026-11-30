@@ -24,3 +24,11 @@ test('live replay and historical hydration use the same projection', () => {
   const history = new ConversationStore();history.hydrate({messages:[{id:4,role:'assistant',mode:'chat',content:'你好'}],stream_events:events});
   assert.deepEqual(live.messageList(), history.messageList());
 });
+
+
+test('current action state survives historical execution replay',()=>{
+  const store=new ConversationStore();
+  const current={id:3,status:'needs_attention',action_state:{can_resume:false,reason_code:'MODEL_BUDGET_EXHAUSTED'}};
+  store.hydrate({tasks:[current],stream_events:[{event_id:'old',type:'execution.stopped',data:{id:3,status:'paused'}}]});
+  assert.deepEqual(store.tasks.get(3),current);
+});
