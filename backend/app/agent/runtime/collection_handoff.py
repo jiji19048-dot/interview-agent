@@ -8,8 +8,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
 import json
+from pydantic import ValidationError
 
-from app.agent.runtime.handoffs import HandoffRequest, HandoffResult, HandoffStore, ArtifactRef, Metric
+from app.agent.runtime.handoffs import HandoffRequest, HandoffResult, HandoffStore, ArtifactRef, Metric, HandoffError
 from app.agent.runtime.guards import GuardError, BudgetExhausted
 
 
@@ -18,7 +19,11 @@ _manifest = ContextVar('governance_candidate_manifest', default=None)
 
 
 class GovernanceRelayError(RuntimeError):
-    """Control/write uncertainty must not be swallowed as a source no-result."""
+    """Specific failure plus host-proven stop state; never a model grant."""
+    def __init__(self,message,*,code='WRITE_RECONCILIATION_REQUIRED',effect_complete=False):
+        super().__init__(message)
+        self.code=code
+        self.effect_complete=effect_complete
 
 
 def check_scoped_governance(candidate_row=None):
@@ -53,8 +58,17 @@ def publish_scoped(publication, ids, context=None):
     except GuardError:
         # Budget, lease and authorization signals must reach the root controller.
         raise
-    except Exception:
-        raise GovernanceRelayError('治理接力未完成，已保存候选及交接，请先核对执行记录。') from None
+    except (HandoffError,ValidationError) as error:
+        from app.agent.runtime.collection_reconciliation import collection_stop_evidence
+        task=relay.task_getter()
+        proof=collection_stop_evidence(relay.control.path,relay.questions,task,relay.session.run_id)
+        code=getattr(error,'code','GOVERNANCE_INPUT_INVALID')
+        known=proof['safe']
+        raise GovernanceRelayError(('本轮治理工作量达到上限，进度已保存；请核对剩余范围。' if code in {'HANDOFF_LIMIT_REACHED','COLLECTION_BATCH_LIMIT_REACHED'} else '治理输入或交接校验未通过，已提交成果和待处理清单已保留。') if known else
+            '治理接力未完成，已保存候选及交接，请先核对执行记录。',
+            code=code if known else 'WRITE_RECONCILIATION_REQUIRED',effect_complete=known) from error
+    except Exception as error:
+        raise GovernanceRelayError('治理接力未完成，已保存候选及交接，请先核对执行记录。') from error
 
 
 class CollectionGovernanceRelay:
@@ -173,7 +187,7 @@ class CollectionGovernanceRelay:
                 capability='questions.govern',objective=f"检查并发布 {plan['topic']} 候选批次",
                 constraints_ref=constraints.ref,input_artifacts=(artifact.ref,),
                 continuation_key='collect.'+key[:24],idempotency_key=key,
-                budget_ref=root,summary='候选已抽取，尚未执行本批治理写入'))
+                budget_ref=root,summary='候选已抽取，尚未执行本批治理写入'),collection_batch_key=key)
             with self.control.guards._transaction() as db:
                 db.execute('UPDATE collection_governance_batches SET handoff_id=? WHERE batch_key=?', (state.handoff_id,key))
             batch = self._row(key)

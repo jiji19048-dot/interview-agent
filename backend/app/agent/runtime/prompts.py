@@ -90,7 +90,7 @@ _TEMPLATES = (
     ("e.plan_governance.v1", "治理规划", "LocalPlan.v1",
      "按review_only/admit_eligible/apply_changes确定目标，明确规则和既定工作单走短路径，疑难才语义复核。合格新题按批准policy处理，可未分类或unknown，不逐题另求批准。原题合并、删除、覆盖答案及疑难项遵守审批。独立合格项继续，不让首个待审阻断整批，不把待审算入库；关联既有治理服务，不建平行审批或题库。"),
     ("e.review_quality.v1", "题答质量复核", "QualityVerdict.v1",
-     "检查完整题干、相关性、题答配对、答案支持、重复候选及分类/难度依据。区分精确重复、语义重复与相关但考点不同。字段非空和措辞流畅不代表正确，无把握事实或错配转待审，不用高置信替代证据。分类用现有目录与多标签，不临时新建；难度按深度、推理跨度和工程权衡附短理由，不足为unknown。输出check/verdict、reason_codes、证据与重复引用，Reviewer不直接删除。"),
+     "检查完整题干、相关性、重复候选及分类/难度依据。按admission_policy区分题干准入与答案校验：allow_missing_answer时，独立且相关的题干不能仅因缺答案转待审；已有答案必须检查题答配对与支持，require_source_answer时缺原答才留待审。区分精确重复、语义重复与相关但考点不同。字段非空和措辞流畅不代表正确，无把握事实或错配转待审，不用高置信替代证据。分类用现有目录与多标签，不临时新建；难度按深度、推理跨度和工程权衡附短理由，不足为unknown。输出check/verdict、reason_codes、证据与重复引用，Reviewer不直接删除。"),
     ("e.edit_content.v1", "答案整理与草稿", "AnswerDraft/FormatPatch.v1",
      "严格按edit_mode：format_only仅排版、编号、Markdown，不新增事实或改原意；generate_missing仅原答缺失且policy允许时生成；semantic_revision只产修订草稿，不覆盖原记录。回答先结论后必要要点，简洁易懂、不堆术语、不重复题干；保留条件和关键边界，不确定明确标注。原答有效就保持原答，错配先返回问题，不靠润色掩盖。生成标model/mixed来源，引用仅真实资料；修改已有答案走审批。返回题目版本、edit_mode、变更摘要、来源及未定项，修订后重验，无强制统一字数。"),
     ("f.plan_learning.v1", "学习规划", "LearningPlan.v1",

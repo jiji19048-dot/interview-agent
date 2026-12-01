@@ -69,7 +69,7 @@ class ExecutionControl:
                 "SELECT * FROM runtime_legacy_effects WHERE root=? AND state IN ('dispatched','unknown')", (root_id,))]
         for effect in pending:
             recovered = reconciler(effect) if reconciler is not None else None
-            if not recovered or not (recovered.get('complete') or recovered.get('reconciled_partial')):
+            if not recovered or not (recovered.get('complete') or recovered.get('safe_stop_evidence')):
                 error = GuardError('仍有在途写入需要核对，不能派发新执行')
                 error.saved_questions = (recovered or {}).get('new_questions', 0)
                 error.used_tools = self.guards.budget(root_id)['tool_calls']['used']
@@ -296,12 +296,20 @@ class ExecutionControl:
             raise ValueError('未知写入不存在或已核对')
         import json
         result = reconciler(dict(row))
-        if not result or not result.get('complete'):
+        if not result or not (result.get('complete') or result.get('safe_stop_evidence')):
             return {'status': 'unknown', 'complete': False,
                     'new_questions': (result or {}).get('new_questions', 0),
                     'result': (result or {}).get('result')}
-        self.guards.settle(reservation_id)
         with self.guards._transaction() as db:
+            proof=result.get('safe_stop_evidence')
+            if proof:
+                current=self.roots._row(db,root_id)
+                if (not proof.get('safe') or proof.get('root')!=root_id or proof.get('revision')!=task['version']
+                        or current['task_revision']!=proof['revision'] or current['lease_generation']!=proof.get('generation')
+                        or current['lease_token'] or json.loads(row['args_json']).get('run_id')!=proof.get('run_id')):
+                    raise ValueError('停止核对凭据已变化，请重新读取任务状态')
+                self.roots._event(db,root_id,'root.collection_stop_reconciled',reservation_id=reservation_id,proof=proof)
+            self.guards._transition(db,reservation_id,'settled')
             db.execute("UPDATE runtime_legacy_effects SET state='settled' WHERE reservation_id=? AND state IN ('dispatched','unknown')",
                        (reservation_id,))
         self.synchronize(task, receipt_ref='server-reconcile:' + reservation_id)

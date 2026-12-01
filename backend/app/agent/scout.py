@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import time
+import threading
 import json
 import re
 from collections import Counter
@@ -10,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from app.questions.repository import QuestionRepository
-from app.sources.relevance import focused_term, mentions_term, post_matches_interview_intent, search_label
+from app.sources.relevance import focused_term, mentions_term, post_matches_interview_intent, search_label, TOPIC_SUPPORT
 
 
 @dataclass(frozen=True)
@@ -65,17 +68,88 @@ def _fetch_search(query: str) -> str:
         return response.text
 
 
-class WebSearch:
-    def __init__(self, fetch=_fetch_search):
-        self.fetch = fetch
+class _HeadingLinks(HTMLParser):
+    """Public result headings only; navigation links are not search hits."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.heading=0;self.href=None;self.title=[];self.hits=[]
+    def handle_starttag(self,tag,attrs):
+        if tag in {'h2','h3'}:self.heading+=1
+        if tag=='a' and self.heading:
+            self.href=dict(attrs).get('href');self.title=[]
+    def handle_data(self,data):
+        if self.href:self.title.append(data)
+    def handle_endtag(self,tag):
+        if tag=='a' and self.href:
+            href=self.href;self.href=None
+            if href.startswith('//'):href='https:'+href
+            parsed=urlsplit(href)
+            if parsed.hostname and parsed.hostname.endswith('bing.com') and parsed.path=='/ck/a':
+                encoded=parse_qs(parsed.query).get('u',[''])[0]
+                if encoded.startswith('a1'):
+                    try:href=base64.urlsafe_b64decode(encoded[2:]+'='*(-len(encoded[2:])%4)).decode()
+                    except (ValueError,UnicodeError):return
+            parsed=urlsplit(href);title=' '.join(''.join(self.title).split())
+            if parsed.scheme in {'https','http'} and parsed.hostname and title:self.hits.append(SearchHit(href,title))
+        if tag in {'h2','h3'}:self.heading=max(0,self.heading-1)
 
-    def __call__(self, query: str) -> list[SearchHit]:
-        parser = _ResultLinks()
-        parser.feed(self.fetch(query))
-        unique: dict[str, SearchHit] = {}
-        for hit in parser.hits:
-            unique.setdefault(hit.url, hit)
-        return list(unique.values())[:10]
+
+def _provider_page(endpoint,parameter,query):
+    with httpx.Client(timeout=httpx.Timeout(8,connect=4),follow_redirects=True) as client:
+        response=client.get(endpoint,params={parameter:query},headers={'User-Agent':'Mozilla/5.0 InterviewBank/0.1'})
+        response.raise_for_status()
+        if len(response.content)>1024*1024:raise httpx.HTTPError('SEARCH_RESPONSE_TOO_LARGE')
+        return response.text
+
+
+def _sogou_search(query):return _provider_page('https://www.sogou.com/web','query',query)
+def _bing_search(query):return _provider_page('https://cn.bing.com/search','q',query)
+
+
+class SearchUnavailable(httpx.HTTPError):
+    def __init__(self,failures):
+        super().__init__('SEARCH_PROVIDERS_UNAVAILABLE')
+        self.failures=failures
+
+
+class WebSearch:
+    def __init__(self,fetch=None,*,providers=None):
+        # Injected legacy fetches keep their existing HTML parser contract.
+        self.providers=providers if providers is not None else (
+            [('injected',fetch,'duckduckgo')] if fetch else
+            [('sogou',_sogou_search,'heading'),('bing',_bing_search,'heading')])
+        self._cooldown={};self._lock=threading.Lock()
+
+    def search_with_diagnostics(self,query):
+        failures=[];had_results_page=False
+        for name,fetch,format in self.providers:
+            with self._lock:unavailable=self._cooldown.get(name,0)>time.monotonic()
+            if unavailable:
+                failures.append({'provider':name,'code':'SEARCH_PROVIDER_COOLDOWN'});continue
+            try:
+                page=fetch(query)
+                parser=_ResultLinks() if format=='duckduckgo' else _HeadingLinks()
+                parser.feed(page)
+                if not parser.hits and (re.search(r'<title>[^<]*(?:安全验证|验证码|验证中心|captcha)',page,re.I) or
+                        re.search(r'请输入验证码|访问过于频繁|verify you are human|unusual traffic',page,re.I)):
+                    raise httpx.HTTPError('SEARCH_CHALLENGE')
+                # A page without results and without an explicit zero-result
+                # marker may be a changed layout; do not silently claim no hits.
+                if not parser.hits and not re.search(r'没有找到|未找到|找不到|no results|did not match|没有相关',page,re.I):
+                    raise httpx.HTTPError('SEARCH_FORMAT_UNSUPPORTED')
+                had_results_page=True
+                unique={}
+                for hit in parser.hits:unique.setdefault(hit.url,hit)
+                hits=list(unique.values())
+                if name!='injected':hits=[hit for hit in hits if SourceScout._eligible(hit,query)]
+                if hits:return {'hits':hits[:10],'provider':name,'provider_errors':failures}
+            except (httpx.HTTPError,TimeoutError) as error:
+                failures.append({'provider':name,'code':'SEARCH_TIMEOUT' if isinstance(error,(httpx.TimeoutException,TimeoutError)) else 'SEARCH_UNAVAILABLE'})
+                with self._lock:self._cooldown[name]=time.monotonic()+60
+        if not had_results_page:raise SearchUnavailable(failures)
+        return {'hits':[],'provider':None,'provider_errors':failures}
+
+    def __call__(self,query):return self.search_with_diagnostics(query)['hits']
 
 
 class SourceScout:
@@ -140,12 +214,12 @@ class SourceScout:
     @staticmethod
     def _eligible(hit: SearchHit, query: str) -> bool:
         host = (urlsplit(hit.url).hostname or "").lower()
-        if not host or host.endswith(("duckduckgo.com", "google.com", "bing.com")):
+        if not host or host.endswith(("duckduckgo.com", "google.com", "bing.com", "sogou.com", "baidu.com")):
             return False
         if host.endswith(("douyin.com", "xiaohongshu.com")):
             return False
         focus = focused_term(query)
-        return (focus is None or mentions_term(hit.title, focus)) and post_matches_interview_intent(
+        return (focus is None or any(mentions_term(hit.title,term) for term in (focus,*TOPIC_SUPPORT.get(focus,())))) and post_matches_interview_intent(
             hit.title, "", query,
         )
 

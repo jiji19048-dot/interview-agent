@@ -151,13 +151,13 @@ class SourceService:
             )
             exc.effect_complete = True
             raise
-        except GovernanceRelayError:
+        except GovernanceRelayError as exc:
             # Preserve in-flight/unknown state for root reconciliation. A failed
             # governance relay is not a completed/no-result source collection.
             self.repository.finish_run(run['id'],'failed',post_count=post_count,
                 candidate_count=self.repository.count_candidates()-before,
                 question_count=self.repository.count_questions()-questions_before,
-                error='治理接力未完成，候选已保留，恢复后核对重用。')
+                error=exc.code if exc.effect_complete else '治理接力未完成，候选已保留，恢复后核对重用。')
             raise
         except Exception as exc:
             message = str(exc)

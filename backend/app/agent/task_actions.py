@@ -24,7 +24,10 @@ class TaskActionService:
             if code.endswith('BUDGET_EXHAUSTED'):result['allowed_actions'].append('configure_budget')
             return result
         if self.tasks.get_conversation(task['conversation_id']) is None:return blocked('CONVERSATION_DELETED','会话已删除，不能恢复执行。')
-        if task['status'] in {'completed','cancelled'}:return blocked('TASK_TERMINAL','任务已结束，不能继续。')
+        if task['status'] in {'completed','cancelled'}:
+            snapshot=ExecutionControl.read_snapshot(self.tasks.path.parent/'agent-runtime.sqlite',task_id)
+            result['reconciliation_required']=bool((snapshot or {}).get('root',{}).get('unknown_effects'))
+            return blocked('TASK_TERMINAL','任务已结束，不能继续。')
         if task['approved_version']!=task['version']:return blocked('PLAN_NOT_APPROVED','请先确认当前计划版本。')
         if any(r['status']=='running' for r in self.tasks.list_runs(task_id)):
             return blocked('STOPPING' if task['status']!='running' else 'RUNNING','当前执行尚未结束，请等待当前步骤返回。')
@@ -50,6 +53,8 @@ class TaskActionService:
                     saved=json.loads(checkpoint[0]) if checkpoint else {}
                     if saved.get('turns',0)>=64 and saved.get('phase')!='done':
                         return blocked('TURN_LIMIT_REACHED','采集组轮次已达安全上限，请核对已保存结果并确认剩余范围后新建计划。')
+                if (task.get('summary') or {}).get('control_error') in {'COLLECTION_BATCH_LIMIT_REACHED','HANDOFF_LIMIT_REACHED'}:
+                    return blocked((task.get('summary') or {})['control_error'],'本轮工作量达到安全上限，成果已保存；请核对剩余范围后新建计划。')
                 deterministic_tail=self._deterministic_tail(db,tables,root_id,task)
                 if 'runtime_roots' in tables:
                     occupant=db.execute('SELECT root_task_id,status FROM runtime_roots WHERE conversation_id=? AND slot_owned=1 AND root_task_id<>?',

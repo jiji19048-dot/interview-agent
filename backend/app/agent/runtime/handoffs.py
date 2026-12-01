@@ -275,6 +275,9 @@ class HandoffStore:
                     handoff_id TEXT NOT NULL, interaction_ref TEXT NOT NULL,
                     expected_result_event_id TEXT NOT NULL, assigned_run_id TEXT NOT NULL,
                     PRIMARY KEY(handoff_id, interaction_ref));
+                CREATE TABLE IF NOT EXISTS handoff_collection_work (
+                    root TEXT NOT NULL,batch_key TEXT NOT NULL,handoff_id TEXT NOT NULL UNIQUE,
+                    PRIMARY KEY(root,batch_key));
                 CREATE TABLE IF NOT EXISTS handoff_retired_runs (run_id TEXT PRIMARY KEY);
             ''')
 
@@ -442,7 +445,7 @@ class HandoffStore:
         return event
 
     def request(self, root_task_id, task_revision, source_group, source_run_id, request: HandoffRequest,
-                *, parent_handoff_id=None):
+                *, parent_handoff_id=None, collection_batch_key=None):
         request = HandoffRequest.model_validate_json(_json(request))
         wire = _json({'request': request.model_dump(mode='json'), 'parent_handoff_id': parent_handoff_id})
         with self._transaction() as db:
@@ -451,6 +454,21 @@ class HandoffStore:
             target = self.capabilities.get(request.capability)
             if target is None or (source_group, request.capability) not in self.allowed_edges:
                 raise HandoffError('UNSUPPORTED_CAPABILITY')
+            if collection_batch_key is not None:
+                # Only a frozen host collection manifest authorizes a normal work
+                # item. LLM arguments cannot declare arbitrary calls free of hops.
+                if parent_handoff_id or source_group!='C' or request.capability!='questions.govern':
+                    raise HandoffError('INVALID_COLLECTION_BATCH')
+                table=db.execute("SELECT 1 FROM sqlite_master WHERE name='collection_governance_batches'").fetchone()
+                batch=db.execute('SELECT * FROM collection_governance_batches WHERE batch_key=? AND root=? AND revision=? AND source_run=?',
+                    (collection_batch_key,root_task_id,task_revision,source_run_id)).fetchone() if table else None
+                if not batch or request.idempotency_key!=collection_batch_key or len(request.input_artifacts)!=1:
+                    raise HandoffError('INVALID_COLLECTION_BATCH')
+                artifact=self._artifact(db,request.input_artifacts[0],root_task_id,task_revision,'E')
+                frozen=json.loads(batch['manifest'])
+                expected=[(str(row['id']),row['question'],row['answer'],(row['source_url'],) if row['source_url'] else ()) for row in frozen]
+                actual=[(row.candidate_id,row.question,row.answer,row.source_refs) for row in artifact.payload.candidates] if artifact.kind=='candidate_batch' else None
+                if actual!=expected:raise HandoffError('INVALID_COLLECTION_BATCH')
             existing = db.execute('SELECT request_json,data FROM handoff_requests WHERE '
                 'root=? AND revision=? AND source_run=? AND idempotency_key=?',
                 (root_task_id, task_revision, source_run_id, request.idempotency_key)).fetchone()
@@ -491,7 +509,10 @@ class HandoffStore:
                 if old.status == 'completed' and old.source_run_id == source_run_id:
                     return old
                 raise HandoffError('NO_PROGRESS')
-            if root['hops'] >= self.max_hops or depth > self.max_depth:
+            if collection_batch_key is not None:
+                used=db.execute('SELECT count(*) FROM handoff_collection_work WHERE root=?',(root_task_id,)).fetchone()[0]
+                if used>=200:raise HandoffError('COLLECTION_BATCH_LIMIT_REACHED')
+            elif root['hops'] >= self.max_hops or depth > self.max_depth:
                 raise HandoffError('HANDOFF_LIMIT_REACHED')
             state = HandoffState(handoff_id=uuid4().hex, root_task_id=root_task_id, task_revision=task_revision,
                 trace_id=root['trace'], source_group=source_group, source_run_id=source_run_id,
@@ -502,7 +523,9 @@ class HandoffStore:
             db.execute('INSERT INTO handoff_requests VALUES(?,?,?,?,?,?,?,?)',
                 (state.handoff_id, root_task_id, task_revision, source_run_id,
                  request.idempotency_key, wire, fingerprint, _json(state)))
-            db.execute('UPDATE handoff_roots SET hops=hops+1 WHERE root=?', (root_task_id,))
+            if collection_batch_key is not None:
+                db.execute('INSERT INTO handoff_collection_work VALUES (?,?,?)',(root_task_id,collection_batch_key,state.handoff_id))
+            else:db.execute('UPDATE handoff_roots SET hops=hops+1 WHERE root=?', (root_task_id,))
             if parent:
                 self._save(db, parent.model_copy(update={'status': 'waiting_child'}))
             self._event(db, state, 'requested', request)

@@ -262,3 +262,14 @@ def test_source_soft_allowance_keeps_uncertain_candidates_pending(tmp_path):
     assert model.calls.count('reviewer')<=3
     assert any(repo.get_candidate(cid)['status']=='pending' for cid in ids)
     assert runner.control.guards.budget(runner.session.root['root_task_id'])['model_calls']['used']<12
+
+
+def test_source_answer_requirement_also_blocks_rules_only_admission(tmp_path):
+    repo,_,runner,relay,task=setup(tmp_path,model=None)
+    task['plan']['require_source_answer']=True
+    cid=repo.add_candidate(SourcePost(platform='web',source_id='requires-source',body_text='Redis RDB是什么？',
+        fetched_at=datetime.now(timezone.utc)),'Redis RDB是什么？',source_context='Redis')
+    with group_scope(runner):result=relay.publish([cid],'Redis')
+    assert result['published']==0
+    assert repo.count_questions()==0
+    assert repo.get_candidate(cid)['assessment']['verdict']=='review'

@@ -391,7 +391,7 @@ class DocumentProcessor:
                     or bool(item.answer) == bool(previous.answer)
                     and item.asset_sha256 and not previous.asset_sha256):
                 evidence[key]=item
-        selected = list(evidence.values())
+        selected = [item for item in evidence.values() if not re.search(r"\.(?:md|markdown)(?:[)\]）]*)?$",item.question,re.I)]
         if source_context and limit is not None:
             from app.processing.quality import _topic_result
             priority = {'related': 0, 'uncertain': 1, 'unrelated': 2}

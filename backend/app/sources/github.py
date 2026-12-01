@@ -12,7 +12,7 @@ import httpx
 
 from app.config import setting
 from app.sources.contracts import SourcePost
-from app.sources.relevance import focused_term, mentions_term
+from app.sources.relevance import focused_term, mentions_term, TOPIC_SUPPORT
 
 
 def _fetch_json(url: str) -> dict:
@@ -52,8 +52,11 @@ class GitHubCollector:
         body = base64.b64decode(readme['content']).decode('utf-8', errors='replace')
         from app.processing.documents import split_questions
         focus = focused_term(keyword)
-        if any(not focus or mentions_term(question, focus) for question in split_questions(body)):
-            return None
+        terms=(focus,*TOPIC_SUPPORT.get(focus,())) if focus else ()
+        def relevant(value):return any(mentions_term(value,term) for term in terms)
+        questions=[q for q in split_questions(body) if not re.search(r'\.(?:md|markdown)[)\]）]*$',q,re.I)]
+        if any(relevant(question) for question in questions):return None
+        if not focus and questions:return None
         ranked = []
         for label, target in re.findall(r'\[([^\]\n]+)\]\(([^)\s]+)\)', body):
             parsed = urlsplit(target)
@@ -72,9 +75,9 @@ class GitHubCollector:
             if path.startswith('../') or not path.lower().endswith(('.md', '.markdown')) or path.lower().endswith('readme.md'):
                 continue
             text = f'{label} {path}'
-            if focus and not mentions_term(text, focus):
+            if focus and not relevant(text):
                 continue
-            score = 2 * bool(re.search(r'面试|真题|interview|question', text, re.I)) + bool(focus and mentions_term(label, focus))
+            score = 2 * bool(re.search(r'面试|真题|interview|question', text, re.I)) + bool(focus and relevant(label))
             ranked.append((score, path))
         if not ranked:
             return None

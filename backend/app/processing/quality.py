@@ -11,11 +11,11 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
-from app.sources.relevance import TECHNICAL_TERMS, mentions_term, collection_context
+from app.sources.relevance import TECHNICAL_TERMS, mentions_term, collection_context, TOPIC_SUPPORT
 from app.questions.identity import concept_key
 
 
-VERSION = 'question-quality-v3-20261130'
+VERSION = 'question-quality-v4-20261201'
 DIFFICULTIES = {"basic", "advanced", "expert", "unknown"}
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ def assess_difficulty(text: str) -> dict:
 
 
 SUPPORT = {
+    **TOPIC_SUPPORT,
     "fastapi": ("python", "asyncio", "asgi", "uvicorn", "pydantic", "starlette", "依赖注入", "协程", "事件循环", "异步", "中间件", "路由", "路径参数", "查询参数", "请求", "响应"),
     "redis": ("rdb", "aof", "哨兵", "持久化", "缓存", "跳表", "集群"),
     "agent": ("rag", "mcp", "langgraph", "langchain", "工具", "智能体", "记忆", "规划", "多智能体", "react", "prompt"),
@@ -54,10 +55,20 @@ def _topic_result(text: str, context: str) -> str:
             focuses.append(term)
     if not focuses:
         return "uncertain"
+    technical_evidence=any(mentions_term(text,word) for term in focuses for word in (term,*SUPPORT.get(term,())))
+    if not technical_evidence and any(term in TOPIC_SUPPORT for term in focuses) and re.search(r'个人经历|客户.*拜访|学到了什么|使命.*愿景|用户价值|成长.*挑战|项目负责人|挑战.*难点',text):
+        return 'unrelated'
     direct = any(mentions_term(text, term) for term in focuses)
+    strong_terms={
+        '云原生':('kubernetes','k8s','docker','pod','cni','csi','istio','helm','service mesh','服务网格'),
+        'kubernetes':('kubernetes','k8s','pod','cni','csi','helm','ingress','kubelet'),
+        'docker':('docker','dockerfile','containerd','runc','compose'),
+        '数据库':('mysql','postgresql','redis','sql','innodb','mongodb','sqlite','mvcc','隔离级别','事务','分库','分表','范式','慢查询')}
+    if any(mentions_term(text,word) for focus in focuses for word in strong_terms.get(focus,())):
+        return 'related'
     allowed = set(focuses) | {child for term in focuses for child in SUPPORT.get(term, ())}
     technologies = (*TECHNICAL_TERMS, "jvm", "hashmap", "spring", "innodb", "memcached", "mongodb", "elasticsearch", "kafka",
-                    "大模型", "llm", "function call", "function calling", "a2a", "transformer", "分词器")
+                    "qt", "c++", "大模型", "llm", "function call", "function calling", "a2a", "transformer", "分词器")
     if any(term in focuses for term in ('agent','rag')):
         allowed.update({'大模型','llm','function call','function calling','a2a','transformer','分词器'})
     if not direct and any(mentions_term(text, term) and term not in allowed for term in technologies):
@@ -182,6 +193,8 @@ class QuestionQualityGate:
             result.update(verdict=verdict, reason=reason, confidence=confidence)
             return result
 
+        if re.search(r'\.(?:md|markdown)(?:[)\]）]*)?$',text,re.I):
+            return finish('reject','属于目录链接或文件标题，需读取正文后提取题目')
         if candidate["evidence_confidence"] == "low":
             return finish("review", "证据配对置信度低，需要核对原始材料")
         if re.match(r'^(?:堆砌技能|编程习惯|保持信心|别在项目|别.{0,12}(?:复读机|背书机器))', text):

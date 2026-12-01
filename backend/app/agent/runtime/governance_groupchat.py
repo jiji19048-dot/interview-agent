@@ -132,6 +132,15 @@ class GovernanceGroupChat:
             assessment=gate.assess_record(state['candidate'],repo.quality_question_entries(),defer_model=True)
             state['reviews']=gate.review_calls
             state['payload']=assessment.pop('_model_payload',None)
+            plan=(self.runner.task_getter() or {}).get('plan',{})
+            require=bool(plan.get('require_source_answer',False))
+            if state['payload']:
+                state['payload']['admission_policy']={'require_source_answer':require,'allow_missing_answer':not require,
+                    'question_admission':'Check the independent question and topic; absent optional answers do not reject a valid question.',
+                    'answer_policy':'Only validate pairing when an answer exists. Missing required source answers stay pending; never invent source evidence.'}
+            if require and not state['candidate'].get('source_answer'):
+                assessment.update(verdict='review',reason='本次仅允许原帖答案，该候选缺少可核验原答')
+                state['payload']=None
             policy=(self.runner.task_getter() or {}).get('execution_budget')
             if state['payload'] and policy and self.mode=='publication':
                 candidate=state['candidate']

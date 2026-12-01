@@ -98,13 +98,15 @@ class RouterSummary:
             lines.append(f"{summary['empty_source_count']} 个来源本轮未取得可用帖子或仅返回线索。")
         for error in summary.get('source_errors',[])[:4]:
             lines.append(f"来源情况：{error['source']} · {error['message']}")
-        if result.get('reason'):
+        if result.get('reason') and state!='cancelled':
             lines.append(str(result['reason'])[:400])
         if result.get('budget'):
             budget=result['budget'];models=budget['model_calls'];tools=budget['tool_calls']
             lines.append(f"当前任务累计调用：模型 {models['used']} / {models['limit'] if models['limit'] is not None else '不限'} 次，工具 {tools['used']} / {tools['limit'] if tools['limit'] is not None else '不限'} 次。")
         if result.get('control_error') in {'BUDGET_EXHAUSTED','MODEL_BUDGET_EXHAUSTED','TOOL_BUDGET_EXHAUSTED','RESOURCE_BUDGET_EXHAUSTED'}:
             lines.append('已有成果已保留。可明确调整对应预算后继续，或取消后续执行。')
+        elif result.get('reconciliation_required'):
+            lines.append('后续执行已取消，遗留结果仍待核对；核对不会重新启动此任务。' if state=='cancelled' else '核对完成前不会重复写入，请先查看待核对记录。')
         elif state=='needs_reconciliation':
             lines.append('核对完成前不会重复写入，请先查看待核对记录。')
         elif not result['target_reached'] and state!='cancelled':

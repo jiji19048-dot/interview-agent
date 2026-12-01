@@ -204,7 +204,11 @@ class TaskExecutor:
 
     async def _search_public(self, args: dict) -> dict:
         try:
-            hits = await asyncio.to_thread(self.search, args["query"])
+            diagnostics={}
+            if hasattr(self.search,'search_with_diagnostics'):
+                diagnostics=await asyncio.to_thread(self.search.search_with_diagnostics,args['query'])
+                hits=diagnostics['hits']
+            else:hits = await asyncio.to_thread(self.search, args["query"])
         except (httpx.TimeoutException, TimeoutError) as exc:
             # A public search provider is an optional source.  Its network
             # failure must not abort the whole collection graph: the graph
@@ -220,6 +224,7 @@ class TaskExecutor:
                 "hits": [],
                 "error": "网页搜索暂时不可用，已跳过本轮网页来源",
                 "error_type": type(exc).__name__,
+                "provider_errors":getattr(exc,"failures",[]),
                 "error_code": "SEARCH_UNAVAILABLE", "retryable": not isinstance(exc,httpx.HTTPStatusError) or exc.response.status_code not in {401,403}, "provider": "public_web",
             }
         eligible = [hit for hit in hits if SourceScout._eligible(hit, args["query"])]
@@ -229,7 +234,8 @@ class TaskExecutor:
                     WHERE s.platform='web' AND EXISTS (SELECT 1 FROM crawl_runs r
                     WHERE r.source_config_id=s.id AND r.status!='running')''')}
             eligible=[hit for hit in eligible if canonical_page(hit.url) not in seen]
-        return {"hits": [{"url": hit.url, "title": hit.title} for hit in eligible[:10]]}
+        return {"hits": [{"url": hit.url, "title": hit.title} for hit in eligible[:10]],
+                **{key:diagnostics[key] for key in ("provider","provider_errors") if key in diagnostics}}
 
     async def _discover_knowledge_candidates(self, args: dict) -> dict:
         scan_all = args.pop('scan_all', False)
@@ -474,13 +480,13 @@ class TaskExecutor:
                             if event['kind'] in {'tool','tool_recovered'} and
                             (event['idempotency_key'] or '').startswith(f"v{task['version']}:"))
                         return self.tasks.finish_task_run(task['id'], run['id'], task['version'], 'needs_attention',
-                            self._committed_summary(task, {'new_questions': accepted, 'tool_calls': self.execution_control.guards.budget(
+                            self._committed_summary(task, {**self._source_diagnostics(task),'new_questions': accepted, 'tool_calls': self.execution_control.guards.budget(
                                 session.root['root_task_id'])['tool_calls']['used'],
                              'control_error': getattr(control_error, 'code', 'WRITE_RECONCILIATION_REQUIRED'),
                              'budget_kind': getattr(control_error,'kind',None),
                              'required_resources':getattr(control_error,'required_resources',None),
                              'reason': (str(control_error) if isinstance(control_error,BudgetExhausted)
-                                        else '治理批次仍有未确认的写入结果，已保留候选；请先核对后继续。')}))
+                                        else str(control_error) if getattr(control_error,'effect_complete',False) else '治理批次仍有未确认的写入结果，已保留候选；请先核对后继续。')}))
                     finally:
                         current = self.tasks.get_task(task['id'])
                         try:

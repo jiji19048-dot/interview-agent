@@ -312,7 +312,7 @@ def create_app(
 
     @application.get('/api/version')
     def application_version():
-        return {'app_version':'2026.11.30-public.3','ui_version':'20261130-1',
+        return {'app_version':'2026.12.01-public.4','ui_version':'20261201-2',
                 'schema_version':'execution-receipts-events-coordinator-v1',
                 'model_config_revision':model_settings.public()['revision'],
                 'data_root_id':hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16],

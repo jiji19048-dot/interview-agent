@@ -14,8 +14,12 @@
     return `<details class="conversation-process" data-process-id="${esc(operation.id)}" ${operation.done?'':'open'}><summary>${operation.done?'本轮执行过程':'正在处理'} <span>${operation.steps.size} 条记录</span></summary><div>${rows}${operation.error?`<p class="conversation-warning">${esc(operation.error)}</p>`:''}</div></details>`;
   }
   function controls(task) {
-    if(!task || ['completed','cancelled'].includes(task.status)) return '';
+    if(!task) return '';
     const id=Number(task.id), action=(name,label,primary=false)=>`<button type="button" class="${primary?'primary':'conversation-link'}" data-execution-action="${name}" data-task-id="${id}">${label}</button>`;
+    if(['completed','cancelled'].includes(task.status)){
+      const current=task.status==='cancelled'?`<p class="conversation-scope">当前状态：后续执行已取消${task.action_state?.reconciliation_required===false?'，已无待核对写入。':task.action_state?.reconciliation_required?'，遗留结果仍待核对。':'。'}</p>`:'';
+      return `${current}<div class="conversation-actions">${action('runtime',task.status==='cancelled'?'取消后的成果与核对记录':'成果与执行记录')}</div><div data-execution-details="${id}"></div>`;
+    }
     const plan=task.plan || {};
     const scope=task.status==='awaiting_approval'?`<p class="conversation-scope">${esc(plan.topic)} · ${Number(plan.limit)} 道 · ${esc((plan.sources||[]).map(pLabel).join('、'))}<br>${plan.require_source_answer?'仅有原帖答案':'允许 AI 补充并单独标识'} · ${plan.months?`近 ${Number(plan.months)} 个月`:'不限时间'} · ${plan.schedule==='once'?'本次执行':`定时执行 ${esc(plan.run_at)}`}</p>`:'';
     let actions=task.status==='awaiting_approval'?action('approve','确认执行',true)+action('modify','修改要求'):'';

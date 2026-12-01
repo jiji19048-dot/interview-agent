@@ -67,6 +67,10 @@ class AutoPublicationService:
         candidate=self.repository.get_candidate(candidate_id)
         if candidate is None or candidate['status']!='pending' or assessment['verdict'] not in {'pass','duplicate'}:
             return 'skipped',False
+        from app.agent.runtime.group_teams import current_runner
+        runner=current_runner()
+        require=bool(((runner.task_getter() or {}).get('plan') or {}).get('require_source_answer')) if runner else False
+        if require and not candidate['source_answer']:return 'skipped',False
         missing=(assessment['verdict']=='pass' and not candidate['source_answer'] and not candidate['answer_draft'] and allow_answer)
         attempted=False
         suggestion=self.repository.suggest_category(candidate['normalized_text'],source_context or candidate.get('source_context'))

@@ -66,7 +66,15 @@ def reconcile_source_call(tasks, questions, task, name, args):
     complete = not pending and (count >= args['remaining'] or (
         terminal == expected if platform == 'web' else bool(terminal)))
     result = {'new_questions': count, 'sources': results} if platform == 'web' else (results[0] if results else {})
+    safe_stop=None
+    owner=args.get('run_id')
+    if (owner and not pending and any(item['status']=='failed' for item in results)
+            and hasattr(tasks,'is_run_stopped') and tasks.is_run_stopped(owner)):
+        from app.agent.runtime.collection_reconciliation import collection_stop_evidence
+        proof=collection_stop_evidence(tasks.path.parent/'agent-runtime.sqlite',questions,task,owner)
+        if proof['safe']:safe_stop=proof
     return {'complete': complete, 'pending': pending, 'new_questions': count, 'result': result,
+            'safe_stop_evidence':safe_stop,
             # Local ingestion is idempotent and the original source-run claim
             # machinery reclaims stale crawls. Preserve committed counts before
             # retrying only the bounded remainder, never a fresh full allowance.

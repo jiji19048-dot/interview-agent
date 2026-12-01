@@ -32,3 +32,13 @@ test('current action state survives historical execution replay',()=>{
   store.hydrate({tasks:[current],stream_events:[{event_id:'old',type:'execution.stopped',data:{id:3,status:'paused'}}]});
   assert.deepEqual(store.tasks.get(3),current);
 });
+
+
+test('cancelled task preserves a diagnostic mount without resume controls',()=>{
+  global.window=global;global.escapeHtml=String;global.platformLabel=String;
+  require('../app/web/agent/render.js');
+  const html=InterviewAgentRender.controls({id:44,status:'cancelled',plan:{},result:{reconciliation_required:true}});
+  assert.ok(html.includes('data-execution-details="44"'));
+  assert.ok(html.includes('data-execution-action="runtime"'));
+  assert.ok(!html.includes('data-execution-action="resume"'));
+});

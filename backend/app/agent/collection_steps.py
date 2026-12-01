@@ -40,11 +40,12 @@ class CollectionSteps:
         if self.goal:args['exclude_seen']=True
         result = await self.call('search_public_sources', args,
                                  f"v{state['version']}:search:web:{state['search_round']}")
-        return {'hits': result['hits']}
+        return {'hits': result['hits'],'search_unavailable':bool(result.get('error'))}
 
     def route_search(self, state):
         if state['hits']:
             return 'collect_web'
+        if state.get('search_unavailable'):return 'advance'
         return 'refine' if state['search_round'] == 1 else 'advance'
 
     async def refine(self, state):

@@ -19,7 +19,7 @@ def execution_result(task):
     code = summary.get("control_error")
     lifecycle = {"completed": "finished", "needs_attention": "paused",
                  "awaiting_approval": "awaiting_confirmation"}.get(status, status)
-    if code == "WRITE_RECONCILIATION_REQUIRED":
+    if code == "WRITE_RECONCILIATION_REQUIRED" and status!="cancelled":
         lifecycle = "needs_reconciliation"
     if status in {"awaiting_approval", "queued"}:
         outcome = "pending"
@@ -47,5 +47,6 @@ def execution_result(task):
         "missing_answers": _count(summary.get("missing_answers")),
         "question_ids": summary.get("question_ids") or [],
         "control_error": code, "reason": summary.get("reason"),
+        "reconciliation_required":code=="WRITE_RECONCILIATION_REQUIRED",
         "accounting": summary.get("accounting", "legacy_evidence"),
     }
